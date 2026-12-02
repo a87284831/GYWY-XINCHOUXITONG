@@ -1647,8 +1647,8 @@ class PayrollCalculator
                 }
             }
             $regular = $data['regular_date'] ?? $person->regular_date;
-            // 离职会吞掉在职时的试用标记：无实际转正日的离职人员，用花名册
-            // 「计划转正日期」（data.planned_regular_date，离职后仍保留）逐日兜底
+            // 试用期两档优先：实际转正日 → 预计转正日（data.planned_regular_date，不看 status）
+            // → 再按 status 兜底，见 StaffStatus::isProbationOnDate
             $planned = $data['planned_regular_date'] ?? null;
             $current['probation'] = StaffStatus::isProbationOnDate(
                 $regular ? (string)$regular : null,
@@ -1944,7 +1944,8 @@ class PayrollCalculator
         $to = ($resign !== '' && $resign < $mEnd) ? strtotime($resign) : strtotime($mEnd);
         if ($to < $from) return [0.0, 0.0];
         $data = $this->jsonValue($person->data ?? null) ?: [];
-        $regular = $person->regular_date ?? null;
+        // 实际转正日取数顺序与 salarySegments 一致：先 data.regular_date，再数据库列
+        $regular = $data['regular_date'] ?? $person->regular_date;
         $planned = $data['planned_regular_date'] ?? null;
         $status = (string)($person->status ?? '');
         $employed = 0;

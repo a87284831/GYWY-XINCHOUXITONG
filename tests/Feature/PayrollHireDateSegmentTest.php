@@ -65,7 +65,8 @@ class PayrollHireDateSegmentTest extends TestCase
         return $d;
     }
 
-    private function seedStaff(int $id, string $name, string $status, ?string $planned, string $hireDate, ?string $regularDate = null): array
+    private function seedStaff(int $id, string $name, string $status, ?string $planned, string $hireDate,
+        ?string $regularDate = null, string $ym = self::YM, ?array $days = null): array
     {
         $data = [
             'salary_history' => [[
@@ -76,30 +77,33 @@ class PayrollHireDateSegmentTest extends TestCase
             'planned_regular_date' => $planned,
             'regular_date' => $regularDate,
         ];
-        DB::table('payroll_staff')->insert([
-            'legacy_id' => $id, 'name' => $name, 'project_name' => '测试项目', 'position' => '测试岗',
+        DB::table('payroll_staff')->updateOrInsert(
+            ['legacy_id' => $id],
+            [
+            'name' => $name, 'project_name' => '测试项目', 'position' => '测试岗',
             'status' => $status, 'fixed_monthly' => 10000, 'base_salary' => 8000,
             'hire_date' => $hireDate, 'regular_date' => $regularDate, 'resign_date' => null,
             'dept_path' => '测试项目/客服部',
             'deleted' => false, 'person_type' => 'staff',
             'data' => json_encode($data, JSON_UNESCAPED_UNICODE),
             'created_at' => now(), 'updated_at' => now(),
-        ]);
+            ]
+        );
         $att = array_merge([
-            'days' => $this->threeDays(), 'req_attend' => null, 'act_attend' => null,
+            'days' => $days ?? $this->threeDays(), 'req_attend' => null, 'act_attend' => null,
             'reward' => 0.0, 'punish' => 0.0, 'meal_sub' => 0.0, 'night_sub' => 0.0, 'title_sub' => 0.0,
             'pen' => 0.0, 'med' => 0.0, 'une' => 0.0, 'house' => 0.0, 'big' => 0.0,
             'miss_deduct' => 0.0, 'late_deduct' => 0.0, 'other_deduct' => 0.0, 'uniform_deduct' => 0.0,
             'welfare' => 0.0, 'coef' => 1, 'remark' => '',
         ]);
         DB::table('payroll_attendance')->updateOrInsert(
-            ['record_key' => self::YM . '|测试项目'],
-            ['year_month' => self::YM, 'project_name' => '测试项目',
+            ['record_key' => $ym . '|测试项目'],
+            ['year_month' => $ym, 'project_name' => '测试项目',
              'rows' => json_encode([$name => $att], JSON_UNESCAPED_UNICODE), 'locked' => true,
              'created_at' => now(), 'updated_at' => now()]
         );
-        (new PayrollCalculator())->calculate(self::YM, ['测试项目']);
-        $r = DB::table('payroll_results')->where('year_month', self::YM)
+        (new PayrollCalculator())->calculate($ym, ['测试项目']);
+        $r = DB::table('payroll_results')->where('year_month', $ym)
             ->where('staff_legacy_id', $id)->first();
         return json_decode($r->row_data, true);
     }
@@ -147,5 +151,37 @@ class PayrollHireDateSegmentTest extends TestCase
 
         $this->assertSame('试用', $r['status'], '直接读档案 status，不动态推算为正式');
         $this->assertEqualsWithDelta(round(2000 * 2 / 3, 2), $r['perf_pay'], 0.02, '绩效分段按 actual regular_date，不受 status 显示口径影响');
+    }
+
+    /** 员工A：预计转正 12-16、实际转正 12-20 → 12 月按实际转正日切段，12-20 起正式 */
+    public function test_actual_regular_date_wins_over_planned_date(): void
+    {
+        $this->seedRules();
+        $days = array_fill(0, 31, '休');
+        for ($i = 15; $i <= 23; $i++) $days[$i] = '√'; // 12-16 ~ 12-24 出勤 9 天
+        $r = $this->seedStaff(5, '员工A', '正式', '2026-12-16', '2026-12-01',
+            '2026-12-20', '2026-12', $days);
+
+        // 12-16~12-19 仍试用（4 天），12-20~12-24 正式（5 天）→ 2000×5/9
+        $this->assertEqualsWithDelta(round(2000 * 5 / 9, 2), $r['perf_pay'], 0.02,
+            '实际转正日 12-20 优先于预计转正日 12-16');
+    }
+
+    /** 员工B：无实际转正日、预计 12-20、档案仍为试用 → 12-20 起正式，次月整月正式 */
+    public function test_planned_date_drives_probation_without_actual_regular_date(): void
+    {
+        $this->seedRules();
+        $dec = array_fill(0, 31, '休');
+        for ($i = 19; $i <= 23; $i++) $dec[$i] = '√'; // 12-20 ~ 12-24 出勤 5 天
+        $r = $this->seedStaff(6, '员工B', '试用', '2026-12-20', '2026-12-01',
+            null, '2026-12', $dec);
+        $this->assertEqualsWithDelta(2000.0, $r['perf_pay'], 0.02,
+            '预计转正日 12-20 起正式，不受档案 status=试用 影响');
+
+        $jan = array_fill(0, 31, '√'); // 1 月整月出勤
+        $r2 = $this->seedStaff(6, '员工B', '试用', '2026-12-20', '2026-12-01',
+            null, '2027-01', $jan);
+        $this->assertEqualsWithDelta(2000.0, $r2['perf_pay'], 0.02,
+            '次月预计转正日已过，整月按正式计绩效');
     }
 }
