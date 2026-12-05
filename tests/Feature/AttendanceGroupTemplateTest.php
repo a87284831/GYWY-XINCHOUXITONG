@@ -63,12 +63,13 @@ class AttendanceGroupTemplateTest extends TestCase
 
     private function staff(int $id, string $name, string $type, string $project, array $extra = []): void
     {
-        DB::table('payroll_staff')->insert([[
+        // 用 array_merge 让 $extra 能覆盖默认值（原 + 联合运算符左侧优先，覆盖不生效）
+        DB::table('payroll_staff')->insert(array_merge([
             'legacy_id' => $id, 'name' => $name, 'project_name' => $project,
             'position' => '岗位' . $id, 'status' => '正式', 'person_type' => $type,
             'deleted' => false, 'dingtalk_userid' => 'dt' . $id,
             'hire_date' => '2025-01-01', 'created_at' => now(), 'updated_at' => now(),
-        ] + $extra]);
+        ], $extra));
     }
 
     private function seedWorld(): void
@@ -591,5 +592,34 @@ class AttendanceGroupTemplateTest extends TestCase
         $resp->assertOk();
         $rows = $this->blockRows('甲项目');
         $this->assertSame('正式', $rows['经理甲']['status'] ?? null, '「员工状态」表头的状态值应入库');
+    }
+
+    // ===== 入职日期过滤（2026-12-05：入职晚于当月月末的人员不进模板，对齐工资核算跳过规则）=====
+
+    public function test_template_excludes_staff_hired_after_month_end(): void
+    {
+        $this->staff(1, '员工甲', 'staff', '甲项目');                                  // 2025-01-01 正常在册
+        $this->staff(2, '月末入职', 'staff', '甲项目', ['hire_date' => '2026-04-30']); // 恰好当月最后一天，应保留
+        $this->staff(3, '次日入职', 'staff', '甲项目', ['hire_date' => '2026-05-01']); // 次月 1 日，应排除
+        $this->staff(4, '远期入职', 'staff', '甲项目', ['hire_date' => '2026-12-02']); // 同孙一杰场景，应排除
+        $this->staff(5, '无入职日', 'staff', '甲项目', ['hire_date' => null]);         // 入职日缺失，保持原行为不拦截
+        $resp = $this->get('/api/attendance/template?ym=' . self::YM . '&project=甲项目', ['X-Token' => $this->adminToken]);
+        $resp->assertOk();
+        $names = $this->namesFromDownload($resp);
+        $this->assertNotContains('次日入职', $names);
+        $this->assertNotContains('远期入职', $names);
+        $this->assertEqualsCanonicalizing(['员工甲', '月末入职', '无入职日'], $names);
+    }
+
+    public function test_group_template_excludes_staff_hired_after_month_end(): void
+    {
+        $this->seedWorld();
+        $this->staff(7, '月末经理', 'manager', '乙项目', ['hire_date' => '2026-04-30']);
+        $this->staff(8, '跨月经理', 'manager', '乙项目', ['hire_date' => '2026-12-02']);
+        $resp = $this->get('/api/attendance/template?ym=' . self::YM . '&project=__managers__', ['X-Token' => $this->adminToken]);
+        $resp->assertOk();
+        $names = $this->namesFromDownload($resp);
+        $this->assertNotContains('跨月经理', $names, '虚拟组模板同样不得包含入职晚于月末的人员');
+        $this->assertEqualsCanonicalizing(['经理甲', '经理乙', '月末经理'], $names);
     }
 }

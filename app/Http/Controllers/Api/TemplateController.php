@@ -461,20 +461,27 @@ class TemplateController extends ApiController
         $resignGuard = function ($q) use ($ym) {
             $q->where(function ($qq) { $qq->where('status', '!=', '离职')->whereNull('resign_date'); })->orWhere('resign_date', '>=', $ym . '-01');
         };
+        // 入职日期晚于当月月末的人员不进模板（与工资核算的跳过规则对齐：12/2 入职不出现在 11 月模板）；
+        // 入职日为空/缺失的保持原有行为不拦截
+        $monthEnd = date('Y-m-t', strtotime($ym . '-01'));
+        $hireGuard = function ($q) use ($monthEnd) {
+            $q->whereNull('hire_date')->orWhere('hire_date', '<=', $monthEnd);
+        };
         if ($group) {
             // 虚拟组：全公司当月分类口径人员（与工资核算同源 categoryMap），按项目分组排列；
             // 物业总部人员（含管理标记）走物业总部自己的项目入口，排除避免重复数据源
             $catMap = \App\Services\PayrollCalculator::categoryMap($ym);
             $category = $group['category'];
             $staff = \Illuminate\Support\Facades\DB::table('payroll_staff')->where('deleted', false)
-                ->where($resignGuard)->orderBy('project_name')->orderBy('name')->get()
+                ->where($resignGuard)->where($hireGuard)->orderBy('project_name')->orderBy('name')->get()
                 ->filter(function ($p) use ($catMap, $category) {
                     if (($catMap[(int) $p->legacy_id] ?? 'staff') !== $category) return false;
                     return !($category === 'manager' && $p->project_name === \App\Services\PayrollCalculator::HQ_PROJECT);
                 })->values();
         } else {
             $staff = \Illuminate\Support\Facades\DB::table('payroll_staff')
-                ->where('project_name', $project)->where('deleted', false)->where($resignGuard)
+                ->where('project_name', $project)->where('deleted', false)
+                ->where($resignGuard)->where($hireGuard)
                 ->orderBy('name')->get();
         }
         // PHP 端排序：项目→部门→岗位→姓名（与考勤导出/工资导出口径一致）
