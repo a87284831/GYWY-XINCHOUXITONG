@@ -382,8 +382,13 @@ async function symSave(confirmChange = false) {
     seen.add(s.symbol)
   }
   try {
-    await api('/api/symbols/save', { body: { items: symbols.value, ...(confirmChange ? { confirm: 1 } : {}) } })
-    toast('符号库已保存，考勤表公式已同步')
+    const res = await api('/api/symbols/save', { body: { items: symbols.value, ...(confirmChange ? { confirm: 1 } : {}) } })
+    // 已归档月份的字面失配不再拦截，保存成功时以提示形式返回（工资冻结不受影响，仅统计兜底口径变化）
+    if (res && res.warning) {
+      toast('符号库已保存，考勤表公式已同步；注意：' + res.warning, false)
+    } else {
+      toast('符号库已保存，考勤表公式已同步')
+    }
     loadSymbols()
   } catch (e) {
     // 改了 in_actual / in_required / value 会改变未归档月份核算：先把受影响人数/月份摊给用户确认

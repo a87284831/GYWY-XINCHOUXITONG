@@ -1497,9 +1497,18 @@ class PayrollCalculator
         foreach ($newItems as $it) {
             if (is_array($it) && isset($it['symbol'])) $map[trim((string) $it['symbol'])] = $it;
         }
+        // 口径收窄（2026-12-05）：仅「未归档月份」的字面失配仍拦截——这些月份重算会按当前
+        // 符号库数格子，失配会静默少算；已有核算结果且全部归档的月份工资冻结（快照保全 +
+        // 应出勤/实际出勤存值锚定），字面失配不影响金额，降级为保存成功后的提示。
+        $hasUnarchived = DB::table('payroll_results')->where('archived', false)
+            ->distinct()->pluck('year_month')->flip()->all();
+        $hasAny = DB::table('payroll_results')->distinct()->pluck('year_month')->flip()->all();
         $conflicts = []; // 字面 => [月份 => 使用人数]
         $rows = DB::table('payroll_attendance')->orderBy('year_month')->get(['year_month', 'record_key', 'rows']);
         foreach ($rows as $r) {
+            $ym = (string) ($r->year_month ?: substr((string) $r->record_key, 0, 7));
+            // 有核算结果且全部已归档 → 不再拦截
+            if (isset($hasAny[$ym]) && !isset($hasUnarchived[$ym])) continue;
             $recs = json_decode((string) $r->rows, true) ?: [];
             $seenInRecord = []; // 同一条考勤块内按人去重，避免一个人重复计次
             foreach ($recs as $rec) {
@@ -1508,7 +1517,6 @@ class PayrollCalculator
                     if ($s === '' || isset($seenInRecord[$s])) continue;
                     $seenInRecord[$s] = true;
                     if (!self::symbolLookup($s, $map)) {
-                        $ym = (string) ($r->year_month ?: substr((string) $r->record_key, 0, 7));
                         $conflicts[$s][$ym] = ($conflicts[$s][$ym] ?? 0) + 1;
                     }
                 }
@@ -1518,8 +1526,50 @@ class PayrollCalculator
         foreach ($conflicts as $sym => $months) {
             $parts = [];
             foreach ($months as $ym => $count) $parts[] = "{$ym}（{$count}人）";
-            $out[] = "「{$sym}」仍在历史考勤中使用：" . implode('、', array_slice($parts, 0, 6))
+            $out[] = "「{$sym}」仍在未归档月份的考勤中使用：" . implode('、', array_slice($parts, 0, 6))
                 . (count($parts) > 6 ? ' 等' . count($parts) . '个月' : '');
+        }
+        return $out;
+    }
+
+    /**
+     * 已归档月份的字面使用提示（保存成功后返回，不拦截）。
+     * 这些月份工资已冻结，但早期月份（如 8/9 月）可能无分类统计存值，
+     * 导出/报表的统计兜底会按当前符号库数格子，字面失配时对应格子不再计入分类统计。
+     */
+    public static function symbolArchivedNotices(array $newItems): array
+    {
+        $map = [];
+        foreach ($newItems as $it) {
+            if (is_array($it) && isset($it['symbol'])) $map[trim((string) $it['symbol'])] = $it;
+        }
+        $hasUnarchived = DB::table('payroll_results')->where('archived', false)
+            ->distinct()->pluck('year_month')->flip()->all();
+        $hasAny = DB::table('payroll_results')->distinct()->pluck('year_month')->flip()->all();
+        $use = []; // 字面 => [月份 => 使用人数]（仅全部已归档月份）
+        $rows = DB::table('payroll_attendance')->orderBy('year_month')->get(['year_month', 'record_key', 'rows']);
+        foreach ($rows as $r) {
+            $ym = (string) ($r->year_month ?: substr((string) $r->record_key, 0, 7));
+            if (!(isset($hasAny[$ym]) && !isset($hasUnarchived[$ym]))) continue; // 只看全部已归档月份
+            $recs = json_decode((string) $r->rows, true) ?: [];
+            $seenInRecord = [];
+            foreach ($recs as $rec) {
+                foreach (($rec['days'] ?? []) as $s) {
+                    $s = trim((string) $s);
+                    if ($s === '' || isset($seenInRecord[$s])) continue;
+                    $seenInRecord[$s] = true;
+                    if (!self::symbolLookup($s, $map)) {
+                        $use[$s][$ym] = ($use[$s][$ym] ?? 0) + 1;
+                    }
+                }
+            }
+        }
+        $out = [];
+        foreach ($use as $sym => $months) {
+            $parts = [];
+            foreach ($months as $ym => $count) $parts[] = "{$ym}（{$count}人）";
+            $out[] = "「{$sym}」在已归档月份考勤中使用：" . implode('、', array_slice($parts, 0, 6))
+                . '。这些月份工资已冻结不受影响，仅导出/报表的分类统计兜底不再计入该字面';
         }
         return $out;
     }

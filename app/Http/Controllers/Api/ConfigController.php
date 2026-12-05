@@ -63,15 +63,15 @@ class ConfigController extends ApiController
                     . "，共 {$impact['people']} 人。确认无误后请再次保存（confirm=1）。",
             ], 409);
         }
-        return $this->saveSnapshot($request, 'symbols.json', ['items' => array_values($items)], true);
+        return $this->saveSnapshot($request, 'symbols.json', ['items' => array_values($items)], true, $this->symbolArchivedWarning($items));
     }
 
     public function resetSymbols(Request $request): JsonResponse
     {
         $items = self::defaultSymbols();
-        // 恢复默认同样要过校验与历史兼容扫描：默认库没有的自定义符号若仍被历史考勤使用，不能静默丢弃
+        // 恢复默认同样要过校验与历史兼容扫描：默认库没有的自定义符号若仍被未归档月份考勤使用，不能静默丢弃
         if ($error = $this->validateSymbolItems($items)) return $error;
-        return $this->saveSnapshot($request, 'symbols.json', ['items' => $items], true);
+        return $this->saveSnapshot($request, 'symbols.json', ['items' => $items], true, $this->symbolArchivedWarning($items));
     }
 
     /** 当前生效的符号库（用于比较属性变更影响面） */
@@ -97,7 +97,14 @@ class ConfigController extends ApiController
         if (!is_array($items)) return response()->json(['ok' => false, 'error' => '配置文件解析失败'], 400);
         // 导入与正常保存共用同一套校验：非空、0~1、字面查重、历史兼容扫描，避免绕过防线
         if ($error = $this->validateSymbolItems($items)) return $error;
-        return $this->saveSnapshot($request, 'symbols.json', ['items' => array_values($items)], true);
+        return $this->saveSnapshot($request, 'symbols.json', ['items' => array_values($items)], true, $this->symbolArchivedWarning($items));
+    }
+
+    /** 已归档月份的字面失配提示（不拦截，仅随保存结果返回给前端展示） */
+    private function symbolArchivedWarning(array $items): ?string
+    {
+        $notices = \App\Services\PayrollCalculator::symbolArchivedNotices($items);
+        return $notices ? implode("\n", $notices) : null;
     }
 
     /**
@@ -123,11 +130,12 @@ class ConfigController extends ApiController
             }
         }
 
-        // 兼容性检查：历史考勤中出现过的符号字面必须仍能被新符号库识别（含勾号别名容错），
-        // 否则已上传考勤在核算时被静默跳过 → 出勤少算 → 工资错误
+        // 兼容性检查：**未归档月份**考勤中出现过的符号字面必须仍能被新符号库识别（含勾号别名容错），
+        // 否则这些月份重算时对应符号被静默跳过 → 出勤少算 → 工资错误。
+        // 已归档月份工资冻结不再拦截，降级为保存成功后的提示（symbolArchivedNotices）。
         $conflicts = \App\Services\PayrollCalculator::symbolConflicts($items);
         if ($conflicts) {
-            return response()->json(['ok' => false, 'error' => "保存被阻止：以下符号在历史考勤中实际使用，但新符号库无法识别（会导致相应月份工资核算错误）：\n" . implode("\n", $conflicts) . "\n请先修正符号库，或先在考勤管理中重新上传使用新符号的考勤表"], 400);
+            return response()->json(['ok' => false, 'error' => "保存被阻止：以下符号在未归档月份的考勤中实际使用，但新符号库无法识别（会导致相应月份工资核算错误）：\n" . implode("\n", $conflicts) . "\n请先修正符号库，或先在考勤管理中重新上传使用新符号的考勤表"], 400);
         }
 
         return null;
@@ -151,7 +159,7 @@ class ConfigController extends ApiController
      * $replace=false 保留深合并，供 settings 这类"分区局部提交"的配置使用，
      * 避免保存安全设置时把公司信息等其他分区冲掉。
      */
-    private function saveSnapshot(Request $request, string $file, array $payload, bool $replace = false): JsonResponse
+    private function saveSnapshot(Request $request, string $file, array $payload, bool $replace = false, ?string $warning = null): JsonResponse
     {
         $account = $this->requireAccount($request);
         if ($account instanceof JsonResponse) return $account;
@@ -166,7 +174,9 @@ class ConfigController extends ApiController
         DB::table('legacy_json_snapshots')->updateOrInsert(['file_name' => $file], [
             'payload' => json_encode($data, JSON_UNESCAPED_UNICODE), 'imported_at' => now(),
         ]);
-        return response()->json(['ok' => true] + $data);
+        $res = ['ok' => true] + $data;
+        if ($warning !== null) $res['warning'] = $warning;
+        return response()->json($res);
     }
 
     public static function defaultSymbols(): array

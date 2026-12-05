@@ -10,8 +10,9 @@ use Tests\TestCase;
 /**
  * 符号库保存端校验（9/27 符号错位事故防复发）：
  * - 基础校验：符号/名称必填、计勤值 0~1、符号字面查重（重复会静默覆盖导致核算错乱）
- * - 兼容性检查：历史考勤 rows.days 里出现过的符号字面，新符号库必须仍能识别（含勾号别名容错），
- *   否则已上传考勤在核算时被静默跳过 → 出勤少算 → 工资错误。
+ * - 兼容性检查（2026-12-05 口径收窄）：**未归档月份**考勤 rows.days 里出现过的符号字面，
+ *   新符号库必须仍能识别（含勾号别名容错），否则重算时被静默跳过 → 出勤少算 → 工资错误；
+ *   已归档月份工资冻结，不再拦截，保存成功时以 warning 提示返回。
  */
 class SymbolSaveValidationTest extends TestCase
 {
@@ -62,6 +63,16 @@ class SymbolSaveValidationTest extends TestCase
             'record_key' => $recordKey, 'year_month' => $ym, 'project_name' => '测试项目',
             'rows' => json_encode([['name' => '张三', 'days' => array_fill(0, 31, $symbol)]], JSON_UNESCAPED_UNICODE),
             'locked' => false, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
+    /** 造一条已归档工资行，使该月成为「有核算结果且全部已归档」月份 */
+    private function seedArchivedResult(string $ym, bool $archived = true): void
+    {
+        DB::table('payroll_results')->insert([
+            'year_month' => $ym, 'staff_legacy_id' => 1, 'project_name' => '测试项目',
+            'row_data' => json_encode([]), 'archived' => $archived,
+            'created_at' => now(), 'updated_at' => now(),
         ]);
     }
 
@@ -121,6 +132,60 @@ class SymbolSaveValidationTest extends TestCase
         $resp = $this->save($items);
         $resp->assertStatus(400);
         $this->assertStringContainsString('休', $resp->json('error'));
+    }
+
+    // ===== 历史兼容扫描口径收窄（2026-12-05）：仅未归档月份拦截，已归档月份降级为提示 =====
+
+    public function test_archived_month_literal_conflict_allowed_with_warning(): void
+    {
+        // 已归档月份工资冻结（快照保全+存值锚定），字面失配不再拦截，但保存结果需带提示
+        $this->seedAttendance('2026-08|测试项目', '2026-08', '休');
+        $this->seedArchivedResult('2026-08', true);
+        $items = $this->baseItems();
+        array_splice($items, 1, 1); // 删掉「休」
+        $resp = $this->save($items);
+        $resp->assertOk()->assertJsonPath('ok', true);
+        $this->assertStringContainsString('休', $resp->json('warning'));
+        $this->assertStringContainsString('2026-08', $resp->json('warning'));
+    }
+
+    public function test_unarchived_month_literal_conflict_still_blocked(): void
+    {
+        // 有核算结果但未归档的月份 → 仍然拦截
+        $this->seedAttendance('2026-08|测试项目', '2026-08', '休');
+        $this->seedArchivedResult('2026-08', false);
+        $items = $this->baseItems();
+        array_splice($items, 1, 1);
+        $resp = $this->save($items);
+        $resp->assertStatus(400);
+        $this->assertStringContainsString('2026-08', $resp->json('error'));
+    }
+
+    public function test_mixed_months_blocked_and_only_unarchived_reported(): void
+    {
+        // 同一字面：8 月已归档（不拦截）、9 月未归档（拦截），错误只应提到未归档的 9 月
+        $this->seedAttendance('2026-08|测试项目', '2026-08', '休');
+        $this->seedAttendance('2026-09|测试项目', '2026-09', '休');
+        $this->seedArchivedResult('2026-08', true);
+        $this->seedArchivedResult('2026-09', false);
+        $items = $this->baseItems();
+        array_splice($items, 1, 1);
+        $resp = $this->save($items);
+        $resp->assertStatus(400);
+        $this->assertStringContainsString('2026-09', $resp->json('error'));
+        $this->assertStringNotContainsString('2026-08', $resp->json('error'), '已归档月份不应出现在拦截文案中');
+    }
+
+    public function test_import_archived_month_literal_conflict_allowed_with_warning(): void
+    {
+        // 导入路径与保存同口径：已归档月份失配放行 + 提示
+        $this->seedAttendance('2026-08|测试项目', '2026-08', '休');
+        $this->seedArchivedResult('2026-08', true);
+        $items = $this->baseItems();
+        array_splice($items, 1, 1);
+        $resp = $this->import($items);
+        $resp->assertOk()->assertJsonPath('ok', true);
+        $this->assertStringContainsString('2026-08', $resp->json('warning'));
     }
 
     public function test_checkmark_family_not_false_positive(): void
