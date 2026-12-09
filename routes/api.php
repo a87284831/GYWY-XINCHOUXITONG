@@ -239,14 +239,9 @@ Route::get('/maintenance/fire_report', [MaintenanceController::class, 'fireRepor
 Route::get('/maintenance/elev_report', [MaintenanceController::class, 'elevReport']);
 // ---- 组织架构 ----
 Route::get('/org/tree', [OrgController::class, 'tree']);
-Route::post('/org/node', [OrgController::class, 'createNode']);
-Route::post('/org/node/update', [OrgController::class, 'updateNode']);
-Route::post('/org/node/move', [OrgController::class, 'moveNode']);
-Route::post('/org/node/status', [OrgController::class, 'setStatus']);
-Route::post('/org/node/delete', [OrgController::class, 'deleteNode']);
-Route::post('/org/migrate', [OrgController::class, 'migrate']);
+// 组织架构数据只由钉钉同步写入（每晚 02:00 dingtalk:sync），手动维护接口已于 2026-12-09 移除：
+// org/node、node/update、node/move、node/status、node/delete、org/staff/move、org/migrate
 Route::get('/org/staff', [OrgController::class, 'staffUnder']);
-Route::post('/org/staff/move', [OrgController::class, 'moveStaff']);
 Route::get('/org/transfer-logs', [OrgController::class, 'transferLogs']);
 Route::get('/org/positions', [OrgController::class, 'positions']);
 Route::get('/org/staff-options', [OrgController::class, 'staffOptions']);
