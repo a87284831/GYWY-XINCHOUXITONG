@@ -553,6 +553,25 @@ class DingtalkCallbackController extends ApiController
         return null;
     }
 
+    /**
+     * 钉钉日期值统一按 Asia/Shanghai 转 Y-m-d（离职日期等系统字段共用）。
+     * 坑：`new DateTime('@' . $ts, $tz)` 的时区参数会被忽略（@ 时间戳强制 UTC），
+     * 必须建对象后再 setTimezone，否则北京时间 12-01 00:00（= 11-30 16:00 UTC）会被转成 11-30，日期整体早一天。
+     */
+    public static function toShanghaiDate(string $raw): ?string
+    {
+        $v = trim($raw);
+        if ($v === '') return null;
+        if (ctype_digit($v) && strlen($v) >= 10) {
+            $sec = (int) ($v > 9999999999 ? $v / 1000 : $v);
+            $d = new \DateTime('@' . $sec);
+            $d->setTimezone(new \DateTimeZone('Asia/Shanghai'));
+            return $d->format('Y-m-d');
+        }
+        // 非法值交给上层捕获并计入同步错误报告（保持既有「单人失败不阻断整批」语义）
+        return (new \DateTime($v, new \DateTimeZone('Asia/Shanghai')))->format('Y-m-d');
+    }
+
     private function resolveDeptContext(int $mainDeptId, array $depts): array
     {
         $pathNames = $mainDeptId ? $this->dt->getDeptPath($mainDeptId, $depts) : [];
@@ -756,17 +775,12 @@ class DingtalkCallbackController extends ApiController
             }
         }
 
-        if (isset($systemUpdate['resign_date'])) {
-            $v = trim((string)$systemUpdate['resign_date']);
-            if (ctype_digit($v) && strlen($v) >= 10) {
-                $sec = (int)($v > 9999999999 ? $v / 1000 : $v);
-                // 钉钉时间戳为 UTC 毫秒，须按 Asia/Shanghai 转日期（PHP 默认 UTC 会早一天）
-                $d = new \DateTime('@' . $sec, new \DateTimeZone('Asia/Shanghai'));
-                $systemUpdate['resign_date'] = $d->format('Y-m-d');
+        if (!empty($systemUpdate['resign_date'])) {
+            $resign = self::toShanghaiDate((string)$systemUpdate['resign_date']);
+            if ($resign === null) {
+                unset($systemUpdate['resign_date']);
             } else {
-                // ISO 8601 日期字符串同样按 PRC 解析截取
-                $d = new \DateTime($v, new \DateTimeZone('Asia/Shanghai'));
-                $systemUpdate['resign_date'] = $d->format('Y-m-d');
+                $systemUpdate['resign_date'] = $resign;
             }
         }
 
