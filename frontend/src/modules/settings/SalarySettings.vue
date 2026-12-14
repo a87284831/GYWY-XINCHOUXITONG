@@ -4,10 +4,10 @@
     <div v-if="loadErr" class="msg err">{{ loadErr }}</div>
     <div v-else-if="rules">
       <!-- 1. 自定义薪酬项 -->
-      <div style="border:2px solid #10b981;border-radius:8px;padding:16px;margin-bottom:20px;background:#f0fdf4">
-        <div style="font-size:16px;font-weight:bold;margin-bottom:4px;color:#059669"><Icon name="clipboard" /> 自定义薪酬项</div>
-        <div class="hint" style="margin-bottom:12px;color:#047857">在此定义的字段会出现在考勤模板和工资表中，字段名可直接在下方核算公式中引用。</div>
-        <div v-if="!fields.length" class="hint" style="padding:16px;text-align:center;background:#f9fafb;border-radius:6px">暂无自定义薪酬项，点击"添加薪酬项"创建。</div>
+      <div style="border:2px solid var(--success);border-radius:8px;padding:16px;margin-bottom:20px;background:var(--success-bg)">
+        <div style="font-size:16px;font-weight:bold;margin-bottom:4px;color:var(--success-text)"><Icon name="clipboard" /> 自定义薪酬项</div>
+        <div class="hint" style="margin-bottom:12px;color:var(--success-text)">在此定义的字段会出现在考勤模板和工资表中，字段名可直接在下方核算公式中引用。</div>
+        <EmptyState v-if="!fields.length" icon="clipboard" title="暂无自定义薪酬项" description="点击「添加薪酬项」创建" />
         <table v-else class="tb"><thead><tr>
           <th>字段名称</th><th>类型</th><th>默认值</th><th>参与公式</th><th>启用</th><th>操作</th>
         </tr></thead><tbody>
@@ -31,8 +31,8 @@
 
       <!-- 2. 基础计算参数 -->
       <details style="margin-bottom:16px;border:1px solid var(--border);border-radius:6px;padding:14px" open>
-        <summary style="font-weight:bold;font-size:15px;cursor:pointer;margin-bottom:12px;color:#1e40af"><Icon name="calc" /> 基础计算参数</summary>
-        <div v-for="sec in paramSections" :key="sec" style="margin-bottom:10px;padding:10px;border:1px solid #e5e7eb;border-radius:6px">
+        <summary style="font-weight:bold;font-size:15px;cursor:pointer;margin-bottom:12px;color:var(--brand-600)"><Icon name="calc" /> 基础计算参数</summary>
+        <div v-for="sec in paramSections" :key="sec" style="margin-bottom:10px;padding:10px;border:1px solid var(--border);border-radius:6px">
           <div style="font-weight:600;margin-bottom:6px">{{ sec }}</div>
           <template v-if="sec === '① 应发基本工资'">
             <div class="row">
@@ -178,7 +178,7 @@
       </div>
 
       <!-- 4. 符号库 -->
-      <details style="margin-bottom:16px;border:1px solid #e5e7eb;border-radius:6px;padding:14px">
+      <details style="margin-bottom:16px;border:1px solid var(--border);border-radius:6px;padding:14px">
         <summary style="font-weight:bold;font-size:15px;cursor:pointer;margin-bottom:10px;color:#7c3aed"><Icon name="list" /> 符号库（考勤符号定义）</summary>
         <div v-if="symErr" class="msg err">{{ symErr }}</div>
         <div v-else-if="symbols">
@@ -201,13 +201,13 @@
             <button class="btn primary" @click="symSave()"><Icon name="dot" /> 保存符号库</button>
           </div>
         </div>
-        <div v-else class="hint">加载中...</div>
+        <SkeletonBlock v-else :rows="5" />
       </details>
 
       <!-- 5. 保存 -->
       <div class="row" style="margin-top:20px"><button class="btn primary lg" @click="saveAll"><Icon name="dot" /> 保存所有设置</button></div>
     </div>
-    <div v-else class="hint">加载中...</div>
+    <SkeletonBlock v-else :rows="6" />
   </div>
 </template>
 
@@ -218,6 +218,8 @@ import { api } from '@/api/client'
 import { toast } from '@/utils/toast'
 import { cnFormula, enFormula, GROSS_DEFAULT, NET_DEFAULT, BUILTIN_VARS, STD_TAX_BRACKETS, taxRatePct, taxAddBracket, taxNormalize, evalFormulaSafe, normalizeCustomFields, SYM_CATEGORIES, SYM_FORMULA_CN, PAY_GRADES, payRuleToDraft, draftToPayRule } from './settingsLogic'
 import Icon from '@/components/Icon.vue'
+import EmptyState from '@/components/EmptyState.vue'
+import SkeletonBlock from '@/components/SkeletonBlock.vue'
 
 const rules = ref(null)
 const fields = ref([])

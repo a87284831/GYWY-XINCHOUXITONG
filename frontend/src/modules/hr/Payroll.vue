@@ -133,7 +133,7 @@
         </template>
         <template v-else>
           <div v-html="attStatusHtml"></div>
-          <div class="msg info">{{ isAdmin ? '该月暂无核算数据。选择项目后点击"开始核算"。' : '该月暂无本项目核算数据。' }}</div>
+          <EmptyState icon="calc" title="暂无核算数据" :description="isAdmin ? '该月暂无核算数据。选择项目后点击「开始核算」。' : '该月暂无本项目核算数据。'" />
         </template>
       </div>
     </div>
@@ -265,7 +265,7 @@
     <!-- 微调弹窗（复刻 openAdjust） -->
     <div v-if="adjRow" class="modal-mask" @mousedown.self="closeAdjust">
       <div class="modal" v-disable-wheel style="width:780px;position:relative">
-        <div @click="closeAdjust" title="关闭" style="position:absolute;top:10px;right:14px;width:30px;height:30px;line-height:30px;text-align:center;border-radius:50%;background:#f1f3f6;color:#6b7280;font-size:16px;font-weight:600;cursor:pointer;z-index:20;box-shadow:0 0 0 4px #fff"><Icon name="close" /></div>
+        <div @click="closeAdjust" title="关闭" style="position:absolute;top:10px;right:14px;width:30px;height:30px;line-height:30px;text-align:center;border-radius:50%;background:var(--bg-subtle);color:var(--text-3);font-size:16px;font-weight:600;cursor:pointer;z-index:20;box-shadow:0 0 0 4px var(--bg-card)"><Icon name="close" /></div>
         <h3>薪资微调 — {{ adjRow.name }}（{{ adjRow.project }}）</h3>
         <div class="msg info">修改后系统自动重算应发合计、个税累计预扣与实发工资；所有修改留存日志。</div>
         <div class="form-grid">
@@ -313,7 +313,7 @@
     <!-- 季度/半年度绩效系数录入弹窗 -->
     <div v-if="coefDialog.show" class="modal-mask" @mousedown.self="closeCoefDialog">
       <div class="modal" style="width:860px;position:relative">
-        <div @click="closeCoefDialog" title="关闭" style="position:absolute;top:10px;right:14px;width:30px;height:30px;line-height:30px;text-align:center;border-radius:50%;background:#f1f3f6;color:#6b7280;font-size:16px;font-weight:600;cursor:pointer;z-index:20;box-shadow:0 0 0 4px #fff"><Icon name="close" /></div>
+        <div @click="closeCoefDialog" title="关闭" style="position:absolute;top:10px;right:14px;width:30px;height:30px;line-height:30px;text-align:center;border-radius:50%;background:var(--bg-subtle);color:var(--text-3);font-size:16px;font-weight:600;cursor:pointer;z-index:20;box-shadow:0 0 0 4px var(--bg-card)"><Icon name="close" /></div>
         <h3>绩效系数录入 — {{ ui.month }}</h3>
         <div class="msg info">
           本季度周期：<b>{{ coefDialog.period }}</b>
@@ -364,7 +364,7 @@
     <!-- 删除当月薪资数据确认弹窗（按当前维度） -->
     <div v-if="deleteDialog.show" class="modal-mask" @mousedown.self="deleteDialog.show = false">
       <div class="modal" style="width:520px;position:relative">
-        <div @click="deleteDialog.show = false" title="关闭" style="position:absolute;top:10px;right:14px;width:30px;height:30px;line-height:30px;text-align:center;border-radius:50%;background:#f1f3f6;color:#6b7280;font-size:16px;font-weight:600;cursor:pointer;z-index:20;box-shadow:0 0 0 4px #fff"><Icon name="close" /></div>
+        <div @click="deleteDialog.show = false" title="关闭" style="position:absolute;top:10px;right:14px;width:30px;height:30px;line-height:30px;text-align:center;border-radius:50%;background:var(--bg-subtle);color:var(--text-3);font-size:16px;font-weight:600;cursor:pointer;z-index:20;box-shadow:0 0 0 4px var(--bg-card)"><Icon name="close" /></div>
         <h3 style="color:var(--danger)">删除 {{ ui.month }} {{ deleteDialog.typeLabel }}薪资数据</h3>
         <div class="msg err"><Icon name="warning" /> 该操作不可恢复！仅删除该月{{ deleteDialog.typeLabel }}薪资核算结果及这些人员的微调日志，其他维度（员工/管理/案场/总部）数据不受影响。</div>
         <div v-if="deleteDialog.loading" class="msg info">查询删除范围…</div>
@@ -393,7 +393,7 @@
     <!-- 删除日志弹窗 -->
     <div v-if="deleteLogsDialog.show" class="modal-mask" @mousedown.self="deleteLogsDialog.show = false">
       <div class="modal" style="width:880px;position:relative">
-        <div @click="deleteLogsDialog.show = false" title="关闭" style="position:absolute;top:10px;right:14px;width:30px;height:30px;line-height:30px;text-align:center;border-radius:50%;background:#f1f3f6;color:#6b7280;font-size:16px;font-weight:600;cursor:pointer;z-index:20;box-shadow:0 0 0 4px #fff"><Icon name="close" /></div>
+        <div @click="deleteLogsDialog.show = false" title="关闭" style="position:absolute;top:10px;right:14px;width:30px;height:30px;line-height:30px;text-align:center;border-radius:50%;background:var(--bg-subtle);color:var(--text-3);font-size:16px;font-weight:600;cursor:pointer;z-index:20;box-shadow:0 0 0 4px var(--bg-card)"><Icon name="close" /></div>
         <h3>薪资删除日志<button class="btn sm" style="margin-left:8px" @click="exportDeleteLogs">导出日志</button></h3>
         <div v-if="deleteLogsDialog.loading" class="msg info">加载中…</div>
         <div v-else-if="!deleteLogsDialog.logs.length" class="msg info">暂无删除日志。</div>
@@ -497,6 +497,7 @@ import { vDisableWheel } from '@/directives/disableWheel'
 import { ADJUST_GROUPS, FIELD_CN, computeAdjustChanges, payTotalRow, payDeptOptions, filterPayRows, isQuarterEndMonth, coefEntryLabel, isZeroPayRow, buildCalcNotice, archiveBlockerText, formatLogChanges, formatLogTime, adjustDisabledReason, lockedRecalcConfirmText } from './payrollLogic'
 import ResultNotice from './ResultNotice.vue'
 import Icon from '@/components/Icon.vue'
+import EmptyState from '@/components/EmptyState.vue'
 
 const auth = useAuthStore()
 const ui = useUiStore()

@@ -36,8 +36,8 @@
     <div class="card">
       <h3>考勤统计预览</h3>
       <div v-if="viewErr" class="msg err">{{ viewErr }}</div>
-      <div v-else-if="!viewLoaded" class="msg info">{{ isVirtual ? '点击"查看已上传数据"查看全公司' + projLabel + '的考勤。' : (curStatus.has_data ? '选择项目后点击"查看已上传数据"。' : projLabel + ' ' + ui.month + ' 尚未上传考勤数据，请先下载模板填写并上传。') }}</div>
-      <div v-else-if="!names.length" class="msg info">{{ projLabel }} {{ ui.month }} 暂无考勤数据。</div>
+      <EmptyState v-else-if="!viewLoaded" icon="clipboard" title="尚未查看考勤" :description="isVirtual ? '点击「查看已上传数据」查看全公司' + projLabel + '的考勤。' : (curStatus.has_data ? '选择项目后点击「查看已上传数据」。' : projLabel + ' ' + ui.month + ' 尚未上传考勤数据，请先下载模板填写并上传。')" />
+      <EmptyState v-else-if="!names.length" icon="clipboard" title="暂无考勤数据" :description="projLabel + ' ' + ui.month + ' 暂无考勤数据。'" />
       <template v-else>
         <div class="row" style="margin-bottom:8px">
           <span class="tag blue">{{ projLabel }} {{ ui.month }}</span>
@@ -102,6 +102,7 @@ import { VIRTUAL_ATT_GROUPS, isVirtualAttGroup, attProjectLabel, attBlockedActio
 import { buildAttendanceErrorNotice, buildAttendancePreviewNotice, buildAttendanceBusyNotice } from './attendanceNotice'
 import ResultNotice from './ResultNotice.vue'
 import Icon from '@/components/Icon.vue'
+import EmptyState from '@/components/EmptyState.vue'
 
 const auth = useAuthStore()
 const ui = useUiStore()
