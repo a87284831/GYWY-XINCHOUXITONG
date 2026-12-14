@@ -1,5 +1,16 @@
 [
   {
+    "version": "v2026.12.14.1",
+    "date": "2026-12-14",
+    "commit": "HEAD",
+    "items": [
+      {
+        "category": "优化",
+        "text": "前端视觉改版 P2 推进：组织架构元数据与页面硬编码色值收敛至设计令牌，新增通用空态（EmptyState）与骨架屏（SkeletonBlock）基础组件"
+      }
+    ]
+  },
+  {
     "version": "v2026.12.09.1",
     "date": "2026-12-09",
     "commit": "1ad1009",

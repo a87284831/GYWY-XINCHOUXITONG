@@ -37,10 +37,10 @@
                 <div style="display:flex;align-items:center;gap:10px">
                   <h2 style="font-size:18px;font-weight:600">{{ n.name }}</h2>
                   <span class="org-tag" :class="ORG_TYPE_TAG[n.type] || 'org-tag-dept'">{{ ORG_TYPE_NAME[n.type] || n.type }}</span>
-                  <span v-if="n.enabled" class="org-tag" style="background:#eafff1;color:#00b42a">启用</span>
-                  <span v-else class="org-tag" style="background:#ffece8;color:#f53f3f">停用</span>
+                  <span v-if="n.enabled" class="org-tag" style="background:var(--success-bg);color:var(--success)">启用</span>
+                  <span v-else class="org-tag" style="background:var(--danger-bg);color:var(--danger)">停用</span>
                 </div>
-                <div style="font-size:12px;color:#86909c;margin-top:4px">路径：{{ n.path || '—' }}</div>
+                <div style="font-size:12px;color:var(--text-3);margin-top:4px">路径：{{ n.path || '—' }}</div>
               </div>
             </div>
             <div class="org-meta">
@@ -48,7 +48,7 @@
               <span>在职人数：<b>{{ fmtEmpty(n.count_in) }}</b></span>
               <span>离职人数：<b>{{ fmtEmpty(n.count_out) }}</b></span>
               <span>子部门：<b>{{ subDepts.length }}</b></span>
-              <span v-if="n.type === 'project'">状态：<b style="color:#00b42a">启用</b></span>
+              <span v-if="n.type === 'project'">状态：<b style="color:var(--success)">启用</b></span>
             </div>
           </div>
           <div class="org-kpis">
@@ -67,17 +67,17 @@
             </div>
           </div>
           <div v-if="subDepts.length" class="org-card" style="margin-top:12px">
-            <div class="org-panel-head">下级部门 <span style="font-weight:400;color:#86909c;font-size:12px">（点击进入）</span></div>
+            <div class="org-panel-head">下级部门 <span style="font-weight:400;color:var(--text-3);font-size:12px">（点击进入）</span></div>
             <div v-for="s in subDepts" :key="s.id" class="org-subdept" style="cursor:pointer" @click="selNode(s.id)">
               <span class="tree-ico" style="margin-right:8px" v-html="nodeIco(s.type, 15)"></span>
               <span style="font-weight:500;font-size:13.5px">{{ s.name }}</span>
-              <span style="color:#86909c;font-size:12px;margin-left:8px">{{ fmtEmpty(s.count_in) }} 人</span>
+              <span style="color:var(--text-3);font-size:12px;margin-left:8px">{{ fmtEmpty(s.count_in) }} 人</span>
             </div>
           </div>
           <div class="org-card" style="margin-top:12px">
-            <div class="org-panel-head">部门成员 <span style="font-weight:400;color:#86909c;font-size:12px">（含本节点及子孙部门，来自人事档案）</span></div>
+            <div class="org-panel-head">部门成员 <span style="font-weight:400;color:var(--text-3);font-size:12px">（含本节点及子孙部门，来自人事档案）</span></div>
             <div style="padding:10px 14px">
-              <div v-if="!members.length" style="color:#86909c;font-size:13px;padding:8px 0">暂无在职人员（成员需在【人员档案】中维护，此处仅展示）</div>
+              <div v-if="!members.length" style="color:var(--text-3);font-size:13px;padding:8px 0">暂无在职人员（成员需在【人员档案】中维护，此处仅展示）</div>
               <div v-else class="table-wrap">
                 <table class="tb">
                   <thead><tr><th>姓名</th><th>职位</th><th>员工状态</th><th>项目</th></tr></thead>
@@ -105,8 +105,8 @@
   <div v-else class="org-chart-page">
     <div class="org-chart-toolbar">
       <span class="org-chart-title"><span v-html="ico('network', 16, '#165dff', 2)"></span> 组织架构图</span>
-      <span style="font-size:12px;color:#86909c">公司 / 项目 / 部门</span>
-      <div style="display:flex;gap:16px;font-size:12px;color:#4e5969">
+      <span style="font-size:12px;color:var(--text-3)">公司 / 项目 / 部门</span>
+      <div style="display:flex;gap:16px;font-size:12px;color:var(--text-2)">
         <span><span v-html="ico('building', 13, '#165dff', 2)"></span> 公司</span>
         <span><span v-html="ico('pin', 13, '#7c3aed', 2)"></span> 项目</span>
         <span><span v-html="ico('folder', 13, '#00b42a', 2)"></span> 部门</span>
