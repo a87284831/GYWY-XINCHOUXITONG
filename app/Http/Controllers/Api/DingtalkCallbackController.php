@@ -517,6 +517,42 @@ class DingtalkCallbackController extends ApiController
         return ($raw > 0 && $ts > 946684800) ? date('Y-m-d', $ts) : null;
     }
 
+    /**
+     * 解析钉钉花名册「调薪生效日期」字段：兼容毫秒/秒时间戳、2026-12-01 / 2026/12/1 / 2026年12月1日、20260101。
+     * 时间戳按 Asia/Shanghai 取日期（钉钉返回 UTC 毫秒，直接用 date() 会早一天）。
+     * 解析不出来返回 null，调用方回退「同步当月 1 号」。
+     */
+    public static function parseRosterDate(mixed $raw): ?string
+    {
+        if ($raw === null || $raw === '' || $raw === []) return null;
+        if (is_array($raw)) {
+            foreach (['value', 'date', 'text'] as $k) {
+                if (isset($raw[$k])) return self::parseRosterDate($raw[$k]);
+            }
+            return null;
+        }
+        if (is_string($raw) && preg_match('/^(\d{4})(\d{2})(\d{2})$/', trim($raw), $m8)
+            && checkdate((int)$m8[2], (int)$m8[3], (int)$m8[1])) {
+            return sprintf('%04d-%02d-%02d', (int)$m8[1], (int)$m8[2], (int)$m8[3]);
+        }
+        if (is_numeric($raw)) {
+            $num = (int) round((float)$raw);
+            $sec = $num > 9999999999 ? intdiv($num, 1000) : $num;
+            if ($sec > 946684800 && $sec < 4102444800) {
+                $d = new \DateTime('@' . $sec);
+                $d->setTimezone(new \DateTimeZone('Asia/Shanghai'));
+                return $d->format('Y-m-d');
+            }
+            return null;
+        }
+        $s = trim((string)$raw);
+        if (preg_match('/^(\d{4})\D?(\d{1,2})\D?(\d{1,2})/u', $s, $m)) {
+            $y = (int)$m[1]; $mo = (int)$m[2]; $d = (int)$m[3];
+            return checkdate($mo, $d, $y) ? sprintf('%04d-%02d-%02d', $y, $mo, $d) : null;
+        }
+        return null;
+    }
+
     private function resolveDeptContext(int $mainDeptId, array $depts): array
     {
         $pathNames = $mainDeptId ? $this->dt->getDeptPath($mainDeptId, $depts) : [];
@@ -672,22 +708,30 @@ class DingtalkCallbackController extends ApiController
             if ($dbField === 'base_salary' && abs($num - $oldBase) > 0.001) $salaryChanged = true;
         }
 
-        // 调薪：钉钉无生效日期字段，按用户口径「整月生效」，以同步当月 1 号为生效日。
+        // 调薪生效日期：钉钉花名册自定义字段（字段名须逐字为「调薪生效日期」）。
+        // 有值则按它作为薪资段生效日；为空/无法解析则回退「同步当月 1 号」（历史口径）。
+        $salaryEff = self::parseRosterDate($fields['调薪生效日期'] ?? null);
+
+        // 调薪：钉钉无生效日期字段时按用户口径「整月生效」，以同步当月 1 号为生效日。
         // appendSalarySegment 会自动补全变更前基线，保证月中之前的天数不被新值覆盖。
         if ($salaryChanged) {
             $newFixed = $systemUpdate['fixed_monthly'] ?? $oldFixed;
             $newBase = $systemUpdate['base_salary'] ?? $oldBase;
+            $eff = $salaryEff ?: now()->format('Y-m-01');
+            $hireFirst = substr((string)($staffRow->hire_date ?? ''), 0, 10);
+            if ($hireFirst !== '' && $eff < $hireFirst) $eff = $hireFirst;
             $data = json_decode($staffRow->data ?? '{}', true) ?: [];
             $data['salary_history'] = \App\Services\PayrollCalculator::appendSalarySegment(
                 $data['salary_history'] ?? [],
                 $staffRow->hire_date,
                 $oldFixed, $oldBase,
-                now()->format('Y-m-01'),
+                $eff,
                 $newFixed, $newBase,
-                ['type' => '调薪', 'note' => '钉钉花名册同步']
+                ['type' => '调薪', 'note' => $salaryEff ? '钉钉花名册同步(指定生效日)' : '钉钉花名册同步']
             );
             // 合并到后续 dataUpdate，保证与其他花名册字段一起落库
             $dataUpdate = array_merge($dataUpdate, ['salary_history' => $data['salary_history']]);
+            if ($salaryEff) $dataUpdate['salary_effective_date'] = $salaryEff;
         }
 
         foreach ($dataMap as $dtField => $dbField) {
