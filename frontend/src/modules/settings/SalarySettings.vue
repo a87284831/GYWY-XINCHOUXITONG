@@ -30,7 +30,7 @@
       </div>
 
       <!-- 2. 基础计算参数 -->
-      <details style="margin-bottom:16px;border:1px solid #e5e7eb;border-radius:6px;padding:14px" open>
+      <details style="margin-bottom:16px;border:1px solid var(--border);border-radius:6px;padding:14px" open>
         <summary style="font-weight:bold;font-size:15px;cursor:pointer;margin-bottom:12px;color:#1e40af"><Icon name="calc" /> 基础计算参数</summary>
         <div v-for="sec in paramSections" :key="sec" style="margin-bottom:10px;padding:10px;border:1px solid #e5e7eb;border-radius:6px">
           <div style="font-weight:600;margin-bottom:6px">{{ sec }}</div>
@@ -133,7 +133,7 @@
                 <tbody>
                   <tr v-for="(b, i) in taxDraft" :key="i">
                     <td style="text-align:center">{{ i + 1 }}</td>
-                    <td><span v-if="i === taxDraft.length - 1" style="color:#94a3b8">最高档 · 不设上限</span>
+                    <td><span v-if="i === taxDraft.length - 1" style="color:var(--text-3)">最高档 · 不设上限</span>
                       <template v-else><input type="number" step="1000" min="1" :value="b[0]" style="width:130px" @change="setCap(b, $event)"> 元</template></td>
                     <td><input type="number" step="0.1" min="0" max="100" :value="taxRatePct(b[1])" style="width:70px" @change="b[1] = (parseFloat($event.target.value) || 0) / 100"> %</td>
                     <td><input type="number" step="10" v-model.number="b[2]" style="width:110px"></td>
@@ -168,7 +168,7 @@
         </div>
         <div style="padding:10px;background:#f0f0ff;border-radius:6px">
           <div style="font-weight:600;margin-bottom:6px;font-size:13px">可用变量（点击插入到光标位置，先点击目标输入框）：</div>
-          <div style="margin-bottom:6px"><span style="font-size:11px;color:#6b7280">内置：</span>
+          <div style="margin-bottom:6px"><span style="font-size:11px;color:var(--text-3)">内置：</span>
             <span v-for="v in BUILTIN_VARS" :key="v" @click="insertVar(v)" style="display:inline-block;background:#e0e7ff;padding:2px 7px;margin:2px;border-radius:3px;font-size:12px;cursor:pointer">{{ v }}</span>
           </div>
           <div v-if="customVars.length"><span style="font-size:11px;color:#059669">自定义：</span>

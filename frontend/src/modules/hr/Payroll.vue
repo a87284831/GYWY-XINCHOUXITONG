@@ -91,7 +91,7 @@
                 </tr>
               </tbody>
               <tfoot v-if="empFiltered.length">
-                <tr style="background:#f0fdf4;font-weight:bold">
+                <tr style="background:var(--success-bg);font-weight:bold">
                   <td colspan="12" style="text-align:right">合计（{{ empFiltered.length }}人）：</td>
                   <td class="num">{{ money(tot.sums.base_pay) }}</td>
                   <td class="num">{{ money(tot.sums.perf_pay) }}</td><td></td>
@@ -106,7 +106,7 @@
                   <td class="num">{{ money(tot.sums.spec_total) }}</td>
                   <td class="num">{{ money(tot.sums.actual_tax) }}</td>
                   <td class="num">{{ money(tot.sums.tax_diff) }}</td>
-                  <td class="num" style="color:#16a34a;font-weight:bold">{{ money(tot.sums.net) }}</td>
+                  <td class="num" style="color:var(--success);font-weight:bold">{{ money(tot.sums.net) }}</td>
                   <td></td><td></td>
                 </tr>
               </tfoot>
@@ -214,7 +214,7 @@
                     </tr>
                 </tbody>
                 <tfoot v-if="typeFiltered[tp].length">
-                  <tr style="background:#f0fdf4;font-weight:bold">
+                  <tr style="background:var(--success-bg);font-weight:bold">
                     <td colspan="12" style="text-align:right">合计（{{ typeFiltered[tp].length }}人）：</td>
                     <td class="num">{{ money(typeTot[tp].sums.base_pay) }}</td>
                     <td class="num">{{ money(typeTot[tp].sums.perf_pay) }}</td><td></td>
@@ -229,7 +229,7 @@
                     <td class="num">{{ money(typeTot[tp].sums.spec_total) }}</td>
                     <td class="num">{{ money(typeTot[tp].sums.actual_tax) }}</td>
                     <td class="num">{{ money(typeTot[tp].sums.tax_diff) }}</td>
-                    <td class="num" style="color:#16a34a;font-weight:bold">{{ money(typeTot[tp].sums.net) }}</td>
+                    <td class="num" style="color:var(--success);font-weight:bold">{{ money(typeTot[tp].sums.net) }}</td>
                     <td></td><td></td>
                   </tr>
                 </tfoot>
@@ -270,8 +270,8 @@
         <div class="msg info">修改后系统自动重算应发合计、个税累计预扣与实发工资；所有修改留存日志。</div>
         <div class="form-grid">
           <label>应出勤(天)<input type="number" step="1" min="1" v-model="adjValues.req_att"
-            :style="reqAttError ? 'border-color:#dc2626' : ''" />
-            <div v-if="reqAttError" class="hint" style="color:#dc2626">{{ reqAttError }}</div>
+            :style="reqAttError ? 'border-color:var(--danger)' : ''" />
+            <div v-if="reqAttError" class="hint" style="color:var(--danger)">{{ reqAttError }}</div>
           </label>
           <label>实际出勤(天)<input type="number" step="0.01" v-model="adjValues.act_att" /></label>
           <label>绩效计薪出勤(天)<input type="number" step="0.01" v-model="adjValues.perf_att" /></label>
@@ -285,13 +285,13 @@
           <label class="full">修改原因（记入日志）<input type="text" v-model="adjReason" placeholder="必填" /></label>
         </div>
         <div style="margin-top:12px">
-          <h4 style="margin:0 0 6px;font-size:13px;color:#475569">历史微调记录（{{ adjHistory.length }} 条，最新在前）</h4>
+          <h4 style="margin:0 0 6px;font-size:13px;color:var(--text-2)">历史微调记录（{{ adjHistory.length }} 条，最新在前）</h4>
           <div class="table-wrap" style="max-height:160px">
             <table class="tb">
               <thead><tr><th>月份</th><th>时间</th><th>调整内容</th><th>调整后实发</th><th>原因</th><th>操作人</th></tr></thead>
               <tbody>
-                <tr v-if="adjHistoryLoading"><td colspan="6" style="color:#94a3b8">加载中…</td></tr>
-                <tr v-else-if="!adjHistory.length"><td colspan="6" style="color:#94a3b8">该人员暂无历史微调记录</td></tr>
+                <tr v-if="adjHistoryLoading"><td colspan="6" style="color:var(--text-3)">加载中…</td></tr>
+                <tr v-else-if="!adjHistory.length"><td colspan="6" style="color:var(--text-3)">该人员暂无历史微调记录</td></tr>
                 <tr v-for="l in adjHistory" v-else :key="l.id">
                   <td>{{ l.ym }}</td>
                   <td style="white-space:nowrap">{{ formatLogTime(l.created_at) }}</td>
@@ -365,7 +365,7 @@
     <div v-if="deleteDialog.show" class="modal-mask" @mousedown.self="deleteDialog.show = false">
       <div class="modal" style="width:520px;position:relative">
         <div @click="deleteDialog.show = false" title="关闭" style="position:absolute;top:10px;right:14px;width:30px;height:30px;line-height:30px;text-align:center;border-radius:50%;background:#f1f3f6;color:#6b7280;font-size:16px;font-weight:600;cursor:pointer;z-index:20;box-shadow:0 0 0 4px #fff"><Icon name="close" /></div>
-        <h3 style="color:#dc2626">删除 {{ ui.month }} {{ deleteDialog.typeLabel }}薪资数据</h3>
+        <h3 style="color:var(--danger)">删除 {{ ui.month }} {{ deleteDialog.typeLabel }}薪资数据</h3>
         <div class="msg err"><Icon name="warning" /> 该操作不可恢复！仅删除该月{{ deleteDialog.typeLabel }}薪资核算结果及这些人员的微调日志，其他维度（员工/管理/案场/总部）数据不受影响。</div>
         <div v-if="deleteDialog.loading" class="msg info">查询删除范围…</div>
         <div v-else-if="deleteDialog.err" class="msg err">{{ deleteDialog.err }}</div>
