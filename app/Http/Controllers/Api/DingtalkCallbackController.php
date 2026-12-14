@@ -888,7 +888,22 @@ class DingtalkCallbackController extends ApiController
         $deptIds = $detail['dept_id_list'] ?? [];
         $ctx = $this->resolveDeptContext($deptIds[0] ?? 0, $depts);
         $hireDate = $this->parseHireDate($detail['hired_date'] ?? 0);
-        $status = !empty($detail['actual_confirm_date']) ? '正式' : '试用';
+        // 通讯录 user/get 不返回「实际转正日期/员工状态」（属智能人事花名册字段），
+        // 状态必须以花名册为准；两处都取不到时保留档案现值，禁止默认「试用」覆盖，
+        // 否则每次改部门/手机号都会把已转正人员打回试用（2026-12-14 事故）。
+        $rosterFields = [];
+        try {
+            $rosterFields = $this->dt->getRosterData([$userId])[$userId] ?? [];
+        } catch (\Throwable $e) {
+            Log::warning('钉钉回调读取花名册失败，本次保留档案原状态', ['userid' => $userId, 'err' => $e->getMessage()]);
+        }
+        $status = null;
+        if (!empty($rosterFields['实际转正日期'])) {
+            $status = '正式';
+        } else {
+            $es = trim((string) ($rosterFields['员工状态'] ?? ''));
+            if ($es === '正式' || $es === '试用') $status = $es;
+        }
         $name = $detail['name'] ?? '';
         $title = $detail['title'] ?? '';
         $deptPath = $ctx['pathStr'];
@@ -897,10 +912,11 @@ class DingtalkCallbackController extends ApiController
         $updateData = [
             'name' => $name, 'project_name' => $ctx['projectName'],
             'position' => $title, 'org_id' => $ctx['orgLocalId'] ?: null,
-            'dept_path' => $deptPath, 'status' => $status,
+            'dept_path' => $deptPath,
             'resign_date' => null, 'is_case_field' => $ctx['isCase'],
             'updated_at' => $now,
         ];
+        if ($status !== null) $updateData['status'] = $status;
 
         $existing = DB::table('payroll_staff')
             ->where('dingtalk_userid', $userId)->where('deleted', false)
@@ -923,6 +939,7 @@ class DingtalkCallbackController extends ApiController
                 $maxId = (int) DB::table('payroll_staff')->max('legacy_id');
                 DB::table('payroll_staff')->insert(array_merge($updateData, [
                     'legacy_id' => $maxId + 1, 'dingtalk_userid' => $userId,
+                    'status' => $status ?? '试用',
                     'fixed_monthly' => 0, 'base_salary' => 0, 'hire_date' => $hireDate,
                     'is_manager' => false,
                     'person_type' => $ctx['isCase'] ? 'case' : 'staff',
