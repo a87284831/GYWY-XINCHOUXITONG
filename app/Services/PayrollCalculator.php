@@ -349,6 +349,19 @@ class PayrollCalculator
                 continue;
             }
             $row = $this->computeRow($person, $att, $symbols, $ym, $historyByStaff[$person->legacy_id] ?? collect(), $category);
+            // 薪资历史分段为 0 的静默归零护栏：档案已有薪酬但本月生效的分段仍是 0（典型为
+            // 「入职定薪 0 基线 + 钉钉调薪按同步当月 1 号生效」），会让基本工资/绩效算出 0。
+            if ($actual > 0 && $this->salarySegmentsAllZero($person, $ym)) {
+                \Illuminate\Support\Facades\Log::warning('payroll.calc.salary_segment_zero', [
+                    'ym' => $ym, 'project' => $person->project_name, 'name' => $person->name,
+                    'fixed_monthly' => $person->fixed_monthly, 'base_salary' => $person->base_salary,
+                ]);
+                $warnings[] = [
+                    'name' => $person->name, 'project' => $person->project_name,
+                    'reason' => '本月薪资生效分段为0（档案已有薪酬，但本月取到的薪资历史段仍是0，常见于钉钉调薪按同步当月生效），基本工资/绩效已按0计算；请补录本月生效的薪资或调整生效日后重算',
+                    'level' => 'danger',
+                ];
+            }
             // 行级 warnings（Task 2）：合法 0/负实发（info）与绩效配置缺失（danger）。
             // 行照常生成落库（只有 Task 1 基数缺失才跳过）；顺序：先 net info 再 perf danger。
             if ((float)($row['net'] ?? 0) <= 0.0) {
@@ -1653,6 +1666,15 @@ class PayrollCalculator
         float $newFixed, float $newBase, array $meta = []): array
     {
         $eff = substr((string)$effective, 0, 10);
+        // 首次录入薪酬（变更前固定月薪/基本工资均为 0）：不补 0 基线，直接把生效日提前到入职日。
+        // 否则时间线会变成「入职日 0 元基线 + 同步当月 1 号真实值」，同步月之前的每个月都取到 0 段，
+        // 核算出基本工资/绩效为 0（2026-12-14 日照蓝钻庄园 10 月案例）。
+        if ($oldFixed <= 0 && $oldBase <= 0) {
+            $hireFirst = substr((string)($hireDate ?? ''), 0, 10);
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $hireFirst) && $hireFirst < $eff) {
+                $eff = $hireFirst;
+            }
+        }
         $hasEarlier = false;
         foreach ($history as $h) {
             $ed = substr((string)($h['effective_date'] ?? ''), 0, 10);
@@ -1672,6 +1694,19 @@ class PayrollCalculator
         $history[] = array_merge(['effective_date' => $eff, 'fixed_monthly' => $newFixed, 'base_salary' => $newBase], $meta);
         usort($history, fn ($a, $b) => strcmp((string)($a['effective_date'] ?? ''), (string)($b['effective_date'] ?? '')));
         return $history;
+    }
+
+    /**
+     * 本月所有薪资分段均为 0，但档案主表已有薪酬。
+     * 该情形下基本工资与绩效必然算出 0，属于「有档案却按 0 发」的静默风险，核算需显式提示。
+     */
+    private function salarySegmentsAllZero(object $person, string $ym): bool
+    {
+        if ((float)$person->fixed_monthly <= 0 && (float)$person->base_salary <= 0) return false;
+        foreach ($this->salarySegments($person, $ym) as $seg) {
+            if ((float)($seg['fixed'] ?? 0) > 0 || (float)($seg['base'] ?? 0) > 0) return false;
+        }
+        return true;
     }
 
     private function salarySegments(object $person, string $ym): array
