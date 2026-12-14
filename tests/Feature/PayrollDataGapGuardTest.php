@@ -65,12 +65,12 @@ class PayrollDataGapGuardTest extends TestCase
         DB::table('payroll_staff')->insert([
             'legacy_id' => $id, 'name' => $name, 'project_name' => '测试项目', 'position' => '测试岗',
             'status' => $status, 'fixed_monthly' => $fixed, 'base_salary' => $base,
-            'hire_date' => $hireDate, 'resign_date' => $resignDate,
+            'hire_date' => $hireDate, 'regular_date' => $hireDate, 'resign_date' => $resignDate,
             'deleted' => false, 'person_type' => $personType,
             'data' => json_encode([
                 'salary_history' => [['effective_date' => '2026-01-01', 'fixed_monthly' => $fixed, 'base_salary' => $base, 'type' => '初始', 'note' => '']],
                 'special_deductions' => [],
-                'regular_date' => '', 'resign_date' => $resignDate ?? '',
+                'regular_date' => $hireDate ?? '', 'resign_date' => $resignDate ?? '',
             ], JSON_UNESCAPED_UNICODE),
             'created_at' => now(), 'updated_at' => now(),
         ]);

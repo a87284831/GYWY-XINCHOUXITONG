@@ -119,13 +119,13 @@ class PayrollResignedProbationTest extends TestCase
         $this->assertEqualsWithDelta(2000.0, $r['perf_pay'], 0.02);
     }
 
-    public function test_resigned_without_any_regular_date_gets_performance(): void
+    public function test_resigned_without_any_regular_date_is_probation_no_performance(): void
     {
         $this->seedRules();
-        // 无实际/计划转正日：无试用期证据，不臆断为试用，保持原口径（正式）
+        // 2026-12-14 口径变更：无实际/计划转正日 → 一直试用，不再按 status 兜底为正式，故无绩效
         $r = $this->seedStaff(3, '离职无日期', '离职', null, $this->threeDays());
 
-        $this->assertEqualsWithDelta(2000.0, $r['perf_pay'], 0.02);
+        $this->assertEqualsWithDelta(0.0, $r['perf_pay'], 0.02);
     }
 
     public function test_active_probation_without_dates_still_no_performance(): void

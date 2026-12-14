@@ -5,13 +5,14 @@ export function todayStr() {
   return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`
 }
 
-// 复刻 sfDeriveStatus：离职日期≤今天→离职；有转正日期→未到试用/已到正式；无转正且入职在未来→试用；否则正式
+// 人员状态派生（2026-12-14 口径，与后端 StaffStatus::derive 一致）：
+// 离职日期≤今天→离职；有实际转正日→按实际；无实际有预计转正日→按预计；两者都没有→试用
 export function deriveStaffStatus(v, today) {
-  const h = v.hire_date || '', r = v.regular_date || '', d = v.resign_date || ''
+  const r = v.regular_date || '', d = v.resign_date || '', p = v.planned_regular_date || ''
   if (d && d <= today) return '离职'
   if (r) return r > today ? '试用' : '正式'
-  if (h && h > today) return '试用'
-  return '正式'
+  if (p) return p > today ? '试用' : '正式'
+  return '试用'
 }
 
 // 复刻 sfDeriveCategory：黑名单优先 → 离职日期≤今天→离职 → 在职

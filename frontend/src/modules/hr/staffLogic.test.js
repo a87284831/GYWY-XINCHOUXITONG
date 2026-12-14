@@ -14,13 +14,20 @@ describe('deriveStaffStatus（复刻 sfDeriveStatus）', () => {
     expect(deriveStaffStatus({ regular_date: '2026-10-01' }, today)).toBe('试用')
     expect(deriveStaffStatus({ regular_date: '2026-09-26' }, today)).toBe('正式')
   })
-  it('无转正日期：入职日期在未来→试用，否则正式', () => {
-    expect(deriveStaffStatus({ hire_date: '2026-10-01' }, today)).toBe('试用')
-    expect(deriveStaffStatus({ hire_date: '2026-01-01' }, today)).toBe('正式')
-    expect(deriveStaffStatus({}, today)).toBe('正式')
+  it('无实际转正日：按预计转正日判定', () => {
+    expect(deriveStaffStatus({ planned_regular_date: '2026-10-01' }, today)).toBe('试用')
+    expect(deriveStaffStatus({ planned_regular_date: '2026-09-26' }, today)).toBe('正式')
   })
-  it('离职日期在未来不触发离职，按转正规则', () => {
-    expect(deriveStaffStatus({ resign_date: '2026-12-31' }, today)).toBe('正式')
+  it('两个转正日期都没有：一直试用', () => {
+    expect(deriveStaffStatus({ hire_date: '2026-10-01' }, today)).toBe('试用')
+    expect(deriveStaffStatus({ hire_date: '2026-01-01' }, today)).toBe('试用')
+    expect(deriveStaffStatus({}, today)).toBe('试用')
+  })
+  it('有实际转正日时优先于预计转正日', () => {
+    expect(deriveStaffStatus({ regular_date: '2026-01-01', planned_regular_date: '2027-01-01' }, today)).toBe('正式')
+  })
+  it('离职日期在未来不触发离职，且无转正日期时按试用', () => {
+    expect(deriveStaffStatus({ resign_date: '2026-12-31' }, today)).toBe('试用')
   })
 })
 

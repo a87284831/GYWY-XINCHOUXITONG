@@ -84,13 +84,13 @@ class PayrollParityTest extends TestCase
             'salary_history' => $history,
             'special_deductions' => $special,
             'bank_card' => '',
-            'regular_date' => $over['regular_date'] ?? '',
+            'regular_date' => $over['regular_date'] ?? $hire, // 默认入职即转正，避免新口径（无转正日=试用）影响对齐用例
             'resign_date' => $over['resign_date'] ?? '',
         ];
         DB::table('payroll_staff')->insert([
             'legacy_id' => $id, 'name' => $name, 'project_name' => '测试项目', 'position' => '测试岗',
             'status' => $over['status'] ?? '正式', 'fixed_monthly' => $fixed, 'base_salary' => $base,
-            'hire_date' => $hire, 'regular_date' => $over['regular_date'] ?? null,
+            'hire_date' => $hire, 'regular_date' => $over['regular_date'] ?? $hire,
             'resign_date' => $over['resign_date'] ?? null, 'deleted' => $over['deleted'] ?? false, 'person_type' => $over['person_type'] ?? 'staff',
             'data' => json_encode($data, JSON_UNESCAPED_UNICODE),
             'created_at' => now(), 'updated_at' => now(),

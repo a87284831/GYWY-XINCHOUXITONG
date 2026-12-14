@@ -438,9 +438,42 @@ class DingtalkCallbackController extends ApiController
 
         // (dimission info already applied at insert time via \$dimInfos above)
 
+        // 人员状态统一按日期派生（2026-12-14 口径）：不取钉钉「员工状态」字段，
+        // 有实际转正日→按实际；否则按预计转正日；两者都没有→试用。
+        $stats['status_fixed'] = $this->syncDerivedStatus();
+
         $stats['dingtalk_users'] = count($users);
         $stats['dingtalk_depts'] = count($depts);
         $stats['dingtalk_dismissed'] = count($dismissed);
+    }
+
+    /**
+     * 按日期重算全部在岗人员状态，返回实际变更人数。
+     * 离职人员若离职日期为空则跳过（历史脏数据，避免被改回在职）。
+     */
+    private function syncDerivedStatus(): int
+    {
+        $today = date('Y-m-d');
+        $fixed = 0;
+        DB::table('payroll_staff')->where('deleted', false)->orderBy('id')
+            ->chunkById(200, function ($rows) use ($today, &$fixed) {
+                foreach ($rows as $r) {
+                    if ((string) $r->status === '离职' && empty($r->resign_date)) continue;
+                    $data = json_decode($r->data ?? '{}', true) ?: [];
+                    $derived = \App\Services\StaffStatus::derive(
+                        $r->resign_date,
+                        $r->regular_date,
+                        $today,
+                        $data['planned_regular_date'] ?? null
+                    );
+                    if ((string) $r->status === $derived) continue;
+                    DB::table('payroll_staff')->where('id', $r->id)->update([
+                        'status' => $derived, 'updated_at' => now(),
+                    ]);
+                    $fixed++;
+                }
+            });
+        return $fixed;
     }
 
     // ─── 组织树同步 ──────────────────────────────────────────
@@ -784,12 +817,16 @@ class DingtalkCallbackController extends ApiController
             }
         }
 
+        // 人员状态一律由系统按日期派生（2026-12-14 口径），不再读取钉钉「员工状态」字段：
+        // 有实际转正日→按实际；否则按预计转正日；两者都没有→试用。见 syncDerivedStatusAfterSync()。
         if (!empty($fields['实际转正日期'])) {
-            $systemUpdate['status'] = '正式';
-        }
-        if (!empty($fields['员工状态'])) {
-            $es = trim($fields['员工状态']);
-            if ($es === '正式' || $es === '试用') $systemUpdate['status'] = $es;
+            // 仅作即时提示，最终以同步末尾的统一派生为准
+            $systemUpdate['status'] = \App\Services\StaffStatus::derive(
+                $systemUpdate['resign_date'] ?? null,
+                $fields['实际转正日期'],
+                date('Y-m-d'),
+                $fields['计划转正日期'] ?? null
+            );
         }
 
         if (!empty($fields['岗位职级'])) {
@@ -897,13 +934,22 @@ class DingtalkCallbackController extends ApiController
         } catch (\Throwable $e) {
             Log::warning('钉钉回调读取花名册失败，本次保留档案原状态', ['userid' => $userId, 'err' => $e->getMessage()]);
         }
-        $status = null;
-        if (!empty($rosterFields['实际转正日期'])) {
-            $status = '正式';
-        } else {
-            $es = trim((string) ($rosterFields['员工状态'] ?? ''));
-            if ($es === '正式' || $es === '试用') $status = $es;
-        }
+
+        $existing = DB::table('payroll_staff')
+            ->where('dingtalk_userid', $userId)->where('deleted', false)
+            ->first(['id', 'status', 'regular_date', 'resign_date', 'data']);
+
+        // 状态一律由系统按日期派生（2026-12-14 口径），不取钉钉「员工状态」字段；
+        // 花名册缺值时回退档案现值，避免字段缺失被误判成试用。
+        $actualRegular = $rosterFields['实际转正日期'] ?? ($existing->regular_date ?? null);
+        $plannedRegular = $rosterFields['计划转正日期']
+            ?? ((json_decode($existing->data ?? '{}', true) ?: [])['planned_regular_date'] ?? null);
+        $status = \App\Services\StaffStatus::derive(
+            $rosterFields['离职日期'] ?? ($existing->resign_date ?? null),
+            $actualRegular,
+            date('Y-m-d'),
+            $plannedRegular
+        );
         $name = $detail['name'] ?? '';
         $title = $detail['title'] ?? '';
         $deptPath = $ctx['pathStr'];
@@ -917,10 +963,6 @@ class DingtalkCallbackController extends ApiController
             'updated_at' => $now,
         ];
         if ($status !== null) $updateData['status'] = $status;
-
-        $existing = DB::table('payroll_staff')
-            ->where('dingtalk_userid', $userId)->where('deleted', false)
-            ->first(['id', 'status']);
 
         if ($existing) {
             if ($existing->status === '离职') {

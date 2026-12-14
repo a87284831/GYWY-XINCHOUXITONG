@@ -60,11 +60,11 @@ class PayrollAdjustParityTest extends TestCase
         }
         $data = ['salary_history' => [
             ['effective_date' => '2026-07-01', 'fixed_monthly' => 15000, 'base_salary' => 10000, 'type' => '初始', 'note' => ''],
-        ], 'special_deductions' => $special, 'bank_card' => '', 'regular_date' => '', 'resign_date' => ''];
+        ], 'special_deductions' => $special, 'bank_card' => '', 'regular_date' => '2026-07-01', 'resign_date' => ''];
         DB::table('payroll_staff')->insert([
             'legacy_id' => 1, 'name' => '测试员工', 'project_name' => '测试项目', 'position' => '工程师',
             'status' => '正式', 'fixed_monthly' => 15000, 'base_salary' => 10000, 'hire_date' => '2026-07-01',
-            'regular_date' => null, 'resign_date' => null, 'deleted' => false, 'person_type' => 'staff',
+            'regular_date' => '2026-07-01', 'resign_date' => null, 'deleted' => false, 'person_type' => 'staff',
             'data' => json_encode($data, JSON_UNESCAPED_UNICODE),
             'created_at' => now(), 'updated_at' => now(),
         ]);

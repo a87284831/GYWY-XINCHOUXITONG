@@ -236,7 +236,12 @@ class StaffController extends ApiController
                 unset($data['socialProvided'], $data['deductProvided']);
                 DB::table('payroll_staff')->where('legacy_id', $existing->legacy_id)->update([
                     'position' => $existing->position,
-                    'status' => \App\Services\StaffStatus::derive($existing->resign_date, $existing->regular_date, $today),
+                    'status' => \App\Services\StaffStatus::derive(
+                        $existing->resign_date,
+                        $existing->regular_date,
+                        $today,
+                        ($this->jsonValue($existing->data) ?: [])['planned_regular_date'] ?? null
+                    ),
                     'hire_date' => $existing->hire_date, 'regular_date' => $existing->regular_date,
                     'resign_date' => $existing->resign_date,
                     'org_id' => $r['orgId'] ?: $existing->org_id, 'dept_path' => $r['deptPath'],

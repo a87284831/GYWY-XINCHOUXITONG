@@ -49,13 +49,13 @@
     <div v-else style="margin-top:12px">
       <div class="row" style="margin-bottom:8px"><span class="tag gray">{{ staff.length }} 人</span></div>
       <div class="table-wrap" style="overflow-x:auto">
-        <table class="tb" style="min-width:1500px">
+        <table class="tb" style="min-width:1590px">
           <thead><tr>
             <th><input type="checkbox" style="width:auto" :checked="allChecked" @change="toggleAll" /></th>
             <th>分类</th><th>姓名</th><th>项目</th><th>部门</th><th>职位</th><th>岗位职级</th><th>薪酬档位</th><th>员工状态</th>
             <th>性别</th><th>学历</th><th>籍贯</th><th>手机号</th>
             <th>固定月薪</th><th>基本工资</th><th>个税模式</th>
-            <th>入职时间</th><th>实际转正日期</th><th>离职日期</th><th>银行卡号</th><th>证件号码</th><th>操作</th>
+            <th>入职时间</th><th>预计转正日期</th><th>实际转正日期</th><th>离职日期</th><th>银行卡号</th><th>证件号码</th><th>操作</th>
           </tr></thead>
           <tbody>
             <tr v-for="s in staff" :key="s.id">
@@ -74,7 +74,7 @@
               <td>{{ s.gender || '-' }}</td><td>{{ s.education || '-' }}</td><td>{{ s.hometown || '-' }}</td><td>{{ s.phone || '-' }}</td>
               <td class="num">{{ moneyOrDash(s.fixed_monthly) }}</td><td class="num">{{ moneyOrDash(s.base_salary) }}</td>
               <td><span :class="s.tax_mode === null || s.tax_mode === undefined ? 'tag gray' : (Number(s.tax_mode) === 1 ? 'tag blue' : 'tag gray')">{{ s.tax_mode === null || s.tax_mode === undefined ? '未知' : (Number(s.tax_mode) === 1 ? '6万扣除' : '普通') }}</span></td>
-              <td>{{ s.hire_date || '-' }}</td><td>{{ s.regular_date || '-' }}</td><td>{{ s.resign_date || '-' }}</td>
+              <td>{{ s.hire_date || '-' }}</td><td>{{ s.planned_regular_date || '-' }}</td><td>{{ s.regular_date || '-' }}</td><td>{{ s.resign_date || '-' }}</td>
               <td>{{ maskBankCard(s.bank_card) || '-' }}</td>
               <td>{{ maskIdCard(s.id_card) || '-' }}</td>
               <td>

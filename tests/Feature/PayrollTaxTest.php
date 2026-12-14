@@ -75,18 +75,19 @@ class PayrollTaxTest extends TestCase
         foreach (['租房租金', '住房贷款利息', '子女教育', '赡养老人', '继续教育', '婴幼儿照护'] as $it) {
             $special[] = ['item' => $it, 'amount' => 0.0, 'from_ym' => ''];
         }
+        $regular = $over['regular_date'] ?? $hire; // 默认入职即转正，避免新口径（无转正日=试用）影响个税用例
         $data = [
             'salary_history' => $history,
             'special_deductions' => $special,
             'bank_card' => '',
-            'regular_date' => $over['regular_date'] ?? '',
+            'regular_date' => $regular,
             'resign_date' => $over['resign_date'] ?? '',
         ];
         if (array_key_exists('tax_mode', $over)) $data['tax_mode'] = $over['tax_mode'];
         DB::table('payroll_staff')->insert([
             'legacy_id' => $id, 'name' => $name, 'project_name' => '测试项目', 'position' => '测试岗',
             'status' => $over['status'] ?? '正式', 'fixed_monthly' => $fixed, 'base_salary' => $base,
-            'hire_date' => $hire, 'regular_date' => $over['regular_date'] ?? null,
+            'hire_date' => $hire, 'regular_date' => $regular,
             'resign_date' => $over['resign_date'] ?? null, 'deleted' => false,
             'person_type' => $over['person_type'] ?? 'staff',
             'dingtalk_userid' => $over['dingtalk_userid'] ?? null,

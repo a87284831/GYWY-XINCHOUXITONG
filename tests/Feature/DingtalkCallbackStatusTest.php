@@ -47,6 +47,7 @@ class DingtalkCallbackStatusTest extends TestCase
         DB::table('payroll_staff')->insert(array_merge([
             'legacy_id' => 8000 + random_int(1, 999), 'dingtalk_userid' => $uid, 'name' => $name,
             'project_name' => '测试项目A', 'status' => '正式', 'position' => '旧岗位',
+            'regular_date' => '2024-03-27',
             'fixed_monthly' => 4500, 'base_salary' => 2000,
             'deleted' => false, 'is_manager' => false, 'is_case_field' => false,
             'person_type' => 'staff',
@@ -87,14 +88,26 @@ class DingtalkCallbackStatusTest extends TestCase
         $this->assertSame('正式', $this->statusOf('u2'), '花名册取不到时必须保留原状态，不得默认写试用');
     }
 
-    public function test_roster_employee_status_is_applied(): void
+    public function test_dingtalk_employee_status_field_is_ignored(): void
     {
-        $this->seedStaff('u3', '员工丙', ['status' => '正式']);
+        // 2026-12-14 口径：状态一律由系统按日期判定，钉钉「员工状态」不再参与
+        $this->seedStaff('u3', '员工丙', ['status' => '正式', 'regular_date' => '2024-03-27']);
         $this->dt->method('getRosterData')->willReturn(['u3' => ['员工状态' => '试用']]);
 
         $this->runCallback('u3');
 
-        $this->assertSame('试用', $this->statusOf('u3'));
+        $this->assertSame('正式', $this->statusOf('u3'));
+    }
+
+    public function test_no_any_regular_date_falls_back_to_probation(): void
+    {
+        // 两个转正日期都没有 → 一直试用
+        $this->seedStaff('u6', '员工己', ['status' => '正式', 'regular_date' => null]);
+        $this->dt->method('getRosterData')->willReturn([]);
+
+        $this->runCallback('u6');
+
+        $this->assertSame('试用', $this->statusOf('u6'));
     }
 
     public function test_roster_exception_keeps_existing_status(): void
