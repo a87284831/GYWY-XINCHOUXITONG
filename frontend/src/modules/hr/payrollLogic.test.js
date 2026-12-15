@@ -3,6 +3,7 @@ import {
   summaryTotals, computeAdjustChanges, payTotalRow, payDeptOptions, filterPayRows,
   isZeroPayRow, groupNotices, buildCalcNotice, archiveBlockerText, formatLogChanges, formatLogTime,
   adjustDisabledReason, lockedRecalcConfirmText,
+  subsidyTotal, deductTotal, subsidyDeductionNet, subsidyDeductionBreakdown,
 } from './payrollLogic'
 
 describe('summaryTotals（复刻 renderSummary 合计口径）', () => {
@@ -106,6 +107,46 @@ describe('payTotalRow（复刻 payTotalHtml 合计列）', () => {
     const t = payTotalRow([])
     expect(t.count).toBe(0)
     expect(t.sums.gross).toBe(0)
+  })
+})
+
+describe('补贴/扣款（精简视图单列口径）', () => {
+  const row = {
+    night: 200, meal: 300, title_sub: 0, reward: 500, backpay: 0, welfare: 100,
+    punish: 50, late_d: 20, miss_d: 0, other_d: 0, uniform_d: 30,
+  }
+
+  it('补贴合计 = 六项加项之和', () => {
+    expect(subsidyTotal(row)).toBe(1100)
+  })
+
+  it('扣款合计 = 五项扣项之和（正数）', () => {
+    expect(deductTotal(row)).toBe(100)
+  })
+
+  it('净额 = 补贴合计 − 扣款合计', () => {
+    expect(subsidyDeductionNet(row)).toBe(1000)
+  })
+
+  it('净额为负表示扣款多于补贴', () => {
+    expect(subsidyDeductionNet({ punish: 500, meal: 100 })).toBe(-400)
+  })
+
+  it('全部为空/缺失时净额为 0（界面显示浅灰破折号）', () => {
+    expect(subsidyDeductionNet({})).toBe(0)
+    expect(subsidyDeductionNet(null)).toBe(0)
+    expect(subsidyDeductionNet({ night: 0, meal: 0, reward: 0 })).toBe(0)
+  })
+
+  it('明细只列非零项，扣项以负数呈现且顺序固定', () => {
+    const list = subsidyDeductionBreakdown(row)
+    expect(list.map((x) => x.label)).toEqual(['夜班/话费', '餐补', '奖励', '已发福利', '扣罚', '迟早扣', '工装扣'])
+    expect(list[4].amount).toBe(-50)
+    expect(subsidyDeductionBreakdown({})).toEqual([])
+  })
+
+  it('净额保留两位小数，避免浮点误差', () => {
+    expect(subsidyDeductionNet({ meal: 0.1, night: 0.2 })).toBe(0.3)
   })
 })
 

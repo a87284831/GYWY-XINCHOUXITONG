@@ -96,6 +96,45 @@ export function payTotalRow(rows) {
   return { count: rows.length, sums }
 }
 
+// 精简视图「补贴/扣款」列：加项与扣项的字段清单（顺序即明细展示顺序）
+export const SUBSIDY_FIELDS = [
+  ['night', '夜班/话费'], ['meal', '餐补'], ['title_sub', '其他补贴'],
+  ['reward', '奖励'], ['backpay', '补发工资'], ['welfare', '已发福利'],
+]
+export const DEDUCT_FIELDS = [
+  ['punish', '扣罚'], ['late_d', '迟早扣'], ['miss_d', '缺卡扣'],
+  ['other_d', '其他扣'], ['uniform_d', '工装扣'],
+]
+
+/** 某行补贴奖励合计（不含扣项） */
+export function subsidyTotal(row) {
+  return SUBSIDY_FIELDS.reduce((s, [f]) => s + (Number(row?.[f]) || 0), 0)
+}
+
+/** 某行扣款合计（正数表示扣了多少钱） */
+export function deductTotal(row) {
+  return DEDUCT_FIELDS.reduce((s, [f]) => s + (Number(row?.[f]) || 0), 0)
+}
+
+/** 精简视图「补贴/扣款」列值：补贴奖励 − 扣款，为 0 时表示该项无发生 */
+export function subsidyDeductionNet(row) {
+  return Math.round((subsidyTotal(row) - deductTotal(row)) * 100) / 100
+}
+
+/** 非零的补贴/扣款明细（命中行展开前的悬停提示），扣项以负数呈现 */
+export function subsidyDeductionBreakdown(row) {
+  const out = []
+  for (const [f, label] of SUBSIDY_FIELDS) {
+    const v = Number(row?.[f]) || 0
+    if (v !== 0) out.push({ field: f, label, amount: v })
+  }
+  for (const [f, label] of DEDUCT_FIELDS) {
+    const v = Number(row?.[f]) || 0
+    if (v !== 0) out.push({ field: f, label, amount: -v })
+  }
+  return out
+}
+
 // 复刻 payDeptOptions（app.js:1233-1237）
 export function payDeptOptions(rows, project) {
   const list = rows.filter((r) => !project || r.project === project)

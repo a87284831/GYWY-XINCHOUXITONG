@@ -17,22 +17,56 @@
         <h3>{{ isAdmin ? '员工核算操作' : '核算操作' }}</h3>
         <template v-if="isAdmin">
           <div class="row">
-            <button class="btn" @click="calcProjects = auth.projects.slice()">全选</button>
-            <button class="btn" @click="calcProjects = []">清空</button>
             <button class="btn primary" @click="doCalc">开始核算（覆盖旧数据）</button>
+            <div class="proj-picker">
+              <button class="proj-picker-btn" @click.stop="projPanelOpen = !projPanelOpen">
+                核算项目<span class="cnt">{{ calcSelCount }}/{{ projChecks.length }}</span>
+                <span v-if="pendingCalcCount" class="pend">{{ pendingCalcCount }} 项待核算</span>
+                <span class="caret">▾</span>
+              </button>
+              <div v-if="projPanelOpen" class="proj-panel" @click.stop>
+                <div class="pp-head">
+                  <span>已核算 <b>{{ calcDoneCount }}</b>/{{ projStatusList.length }} · 已归档 <b>{{ calcArchivedCount }}</b>/{{ projStatusList.length }}</span>
+                  <span class="pp-tabs">
+                    <button :class="{ on: projPanelTab === 'all' }" @click="projPanelTab = 'all'">全部</button>
+                    <button :class="{ on: projPanelTab === 'todo' }" @click="projPanelTab = 'todo'">待核算 {{ pendingCalcCount }}</button>
+                  </span>
+                </div>
+                <label v-for="p in projPanelRows" :key="p.project" class="p-row" :title="projRowTip(p)">
+                  <input type="checkbox" :checked="calcProjects.includes(p.project)" @change="toggleCalcProj(p.project, $event.target.checked)" />
+                  <span class="pname">{{ p.project }}</span>
+                  <span class="pmarks">
+                    <span v-if="p.calculated" class="pstat ok">已核算 {{ p.calc_count }}人</span>
+                    <span v-else-if="p.has_data" class="pstat no">未核算</span>
+                    <span v-else class="pstat unarch">考勤未上传</span>
+                    <span v-if="p.calculated" class="pstat" :class="p.calc_archived ? 'arch' : 'unarch'">{{ p.calc_archived ? '已归档' : '未归档' }}</span>
+                  </span>
+                </label>
+                <div v-if="!projPanelRows.length" class="pp-empty">没有待核算的项目</div>
+                <div class="pp-foot">
+                  <button class="btn sm" @click="calcProjects = auth.projects.slice()">全选</button>
+                  <button class="btn sm" @click="calcProjects = []">清空</button>
+                  <button class="btn sm" @click="selectPendingProjects">仅勾选待核算</button>
+                </div>
+                <div class="pp-legend">
+                  <span class="pstat ok">已核算</span><span class="pstat no">未核算</span>
+                  <span class="pstat unarch">考勤未上传</span><span class="pstat arch">已归档</span>
+                </div>
+              </div>
+            </div>
+            <span v-html="archiveHtml"></span>
+            <span class="ap-meta">核算时间 {{ empMeta.calc_at || '-' }}</span>
+            <span style="flex:1"></span>
+            <button class="btn" @click="exportProject">导出当前项目表</button>
+            <button class="btn" @click="openSnapshots('staff')">版本历史</button>
+            <button class="btn" @click="showMoreOps = !showMoreOps">{{ showMoreOps ? '收起高级选项' : '展开高级选项' }}</button>
+          </div>
+          <div v-if="showMoreOps" class="row op-more-row">
             <button class="btn" @click="downloadHistoryTemplate">下载历史模板</button>
             <button class="btn" @click="histFile.click()">导入历史工资</button>
             <input type="file" ref="histFile" accept=".xlsx,.xls" style="display:none" @change="importHistory" />
-            <span v-html="archiveHtml"></span>
-            <span style="flex:1"></span>
             <button class="btn danger" @click="openDeleteDialog('staff')">删除当月员工薪资数据</button>
             <button class="btn" @click="openDeleteLogs">删除日志</button>
-            <button class="btn" @click="openSnapshots('staff')">版本历史</button>
-          </div>
-          <div class="checkbox-list" style="margin-top:10px">
-            <label v-for="p in projChecks" :key="p">
-              <input type="checkbox" :checked="calcProjects.includes(p)" @change="toggleCalcProj(p, $event.target.checked)" /> {{ p }}
-            </label>
           </div>
           <div v-if="calcMsg" v-html="calcMsg"></div>
           <ResultNotice v-if="calcNotice" :notice="calcNotice" />
@@ -40,13 +74,16 @@
         <div v-else class="msg info">项目账号仅可查看/导出本项目已由总部核定完成的薪资数据，薪资核定与归档权限仅总部管理员拥有。</div>
       </div>
       <div class="card">
-        <h3>员工核算结果明细</h3>
+        <h3>员工核算结果明细
+          <span class="view-toggle">
+            <button :class="{ on: !fullView }" @click="fullView = false">精简视图</button>
+            <button :class="{ on: fullView }" @click="fullView = true">完整视图</button>
+          </span>
+        </h3>
         <div v-if="empErr" class="msg err">{{ empErr }}</div>
         <template v-else-if="empRows.length">
-          <div v-html="attStatusHtml"></div>
           <div class="row" style="margin-bottom:8px">
-            <span class="tag blue">核算时间 {{ empMeta.calc_at || '-' }}</span>
-            <span class="tag gray">{{ empRows.length }} 人</span>
+            <span class="tag blue">{{ empRows.length }} 人</span>
             <label class="fld">项目筛选
               <select v-model="payProjFilter" @change="onPayProjChange">
                 <option value="">全部项目</option><option v-for="p in auth.projects" :key="p">{{ p }}</option>
@@ -55,9 +92,76 @@
               <select v-model="payDeptFilter" @change="paySel = ''">
                 <option value="">全部部门</option><option v-for="d in payDepts" :key="d">{{ d }}</option>
               </select></label>
-            <button class="btn sm" @click="exportProject">导出当前项目表</button>
+            <span style="flex:1"></span>
+            <span v-if="!fullView" class="hint" style="margin:0">点整行可展开该员工完整明细</span>
           </div>
-          <div class="table-wrap">
+
+          <!-- 精简视图 -->
+          <div v-if="!fullView" class="table-wrap">
+            <table class="tb pay-compact">
+              <thead>
+                <tr class="grp">
+                  <th style="width:26px"></th>
+                  <th colspan="3">人员</th>
+                  <th colspan="3">考勤参考</th>
+                  <th colspan="5">薪资构成</th>
+                  <th colspan="2">汇总</th>
+                  <th colspan="2"></th>
+                </tr>
+                <tr>
+                  <th></th><th>项目</th><th>姓名</th><th>状态</th>
+                  <th class="num">出勤</th><th class="num">应出勤</th><th class="num">系数</th>
+                  <th class="num">基本工资</th><th class="num">绩效工资</th><th class="num">补贴/扣款</th>
+                  <th class="num">社保合计</th><th class="num">本月个税</th>
+                  <th class="num">应发合计</th><th class="num">实发工资</th>
+                  <th>操作</th><th>备注</th>
+                </tr>
+              </thead>
+              <tbody>
+                <template v-for="r in empFiltered" :key="r.staff_id">
+                  <tr
+                    :class="{ 'pay-sel': paySel === r.staff_id, 'row-zero-pay': isZeroPayRow(r), 'row-adjusted': isAdjusted(r) }"
+                    @click="toggleExpand('emp', r.staff_id)"
+                  >
+                    <td class="exp">{{ isExpanded('emp', r.staff_id) ? '▾' : '▸' }}</td>
+                    <td>{{ r.project }}</td>
+                    <td class="pay-name">{{ r.name }}<span v-if="isAdjusted(r)" class="tag orange" style="margin-left:4px" title="本月有人工微调">调</span></td>
+                    <td><span :class="`tag ${STATUS_TAG[r.status] || 'gray'}`">{{ r.status }}</span></td>
+                    <td class="num">{{ r.act_att }}</td><td class="num">{{ r.req_att }}</td>
+                    <td class="num">{{ r.coef }}</td>
+                    <td class="num" :class="{ 'cell-zero': !hasVal(r.base_pay) }">{{ hasVal(r.base_pay) ? money(r.base_pay) : '—' }}</td>
+                    <td class="num" :class="{ 'cell-zero': !hasVal(r.perf_pay) }">{{ hasVal(r.perf_pay) ? money(r.perf_pay) : '—' }}</td>
+                    <td class="num" :class="{ 'cell-zero': !subsidyDeductionNet(r) }" :title="subsidyTip(r)">{{ subsidyDeductionNet(r) ? money(subsidyDeductionNet(r)) : '—' }}</td>
+                    <td class="num" :class="{ 'cell-zero': !hasVal(r.soc_total) }">{{ hasVal(r.soc_total) ? money(r.soc_total) : '—' }}</td>
+                    <td class="num" :class="{ 'cell-zero': !hasVal(r.actual_tax) }">{{ hasVal(r.actual_tax) ? money(r.actual_tax) : '—' }}</td>
+                    <td class="num" :class="{ 'cell-zero': !hasVal(r.gross) }" style="font-weight:700">{{ hasVal(r.gross) ? money(r.gross) : '—' }}</td>
+                    <td class="num" :class="isZeroPayRow(r) ? 'zero-pay' : 'pay-pos'" :title="isZeroPayRow(r) ? `实发${r.net}元（出勤${r.act_att ?? 0}天）` : ''">{{ hasVal(r.net) ? money(r.net) : '—' }}</td>
+                    <td><button class="btn sm" :disabled="!!empAdjustReason" :title="empAdjustReason || '人工微调该行薪资'" @click.stop="openAdjust(r)">微调</button></td>
+                    <td class="remark-cell">{{ r.remark || '' }}</td>
+                  </tr>
+                  <tr v-if="isExpanded('emp', r.staff_id)" class="detail-row">
+                    <td colspan="16"><PayrollRowDetail :row="r" /></td>
+                  </tr>
+                </template>
+              </tbody>
+              <tfoot v-if="empFiltered.length">
+                <tr style="background:var(--success-bg);font-weight:bold">
+                  <td colspan="7" style="text-align:right">合计（{{ empFiltered.length }}人）：</td>
+                  <td class="num">{{ money(tot.sums.base_pay) }}</td>
+                  <td class="num">{{ money(tot.sums.perf_pay) }}</td>
+                  <td class="num">{{ money(subsidyDeductionSum(tot.sums)) }}</td>
+                  <td class="num">{{ money(tot.sums.soc_total) }}</td>
+                  <td class="num">{{ money(tot.sums.actual_tax) }}</td>
+                  <td class="num" style="font-weight:bold">{{ money(tot.sums.gross) }}</td>
+                  <td class="num" style="color:var(--success);font-weight:bold">{{ money(tot.sums.net) }}</td>
+                  <td></td><td></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+
+          <!-- 完整视图（沿用原 34 列） -->
+          <div v-else class="table-wrap">
             <table class="tb" ref="payTable">
               <thead><tr><th v-for="h in PAY_HEADS" :key="h">{{ h }}</th><th>备注</th></tr></thead>
               <tbody>
@@ -167,15 +271,86 @@
         <ResultNotice v-if="typeNotice[tp]" :notice="typeNotice[tp]" />
         <div style="margin-top:10px">
           <template v-if="typeRows[tp].length">
-            <div v-html="attStatusHtml"></div>
             <div class="row" style="margin-bottom:8px">
               <span class="tag blue">{{ typeRows[tp].length }} 名{{ TP_META[tp].noun }}</span>
               <label v-if="tp !== 'hq'" class="fld">项目筛选
                 <select v-model="typeProjFilter[tp]" @change="typeSel[tp] = ''">
                   <option value="">全部项目</option><option v-for="p in auth.projects" :key="p">{{ p }}</option>
                 </select></label>
+              <span style="flex:1"></span>
+              <span v-if="!fullView" class="hint" style="margin:0">点整行可展开该员工完整明细</span>
+              <span class="view-toggle">
+                <button :class="{ on: !fullView }" @click="fullView = false">精简视图</button>
+                <button :class="{ on: fullView }" @click="fullView = true">完整视图</button>
+              </span>
             </div>
-            <div class="table-wrap" style="overflow-x:auto">
+
+            <!-- 精简视图 -->
+            <div v-if="!fullView" class="table-wrap">
+              <table class="tb pay-compact">
+                <thead>
+                  <tr class="grp">
+                    <th style="width:26px"></th>
+                    <th colspan="3">人员</th>
+                    <th colspan="3">考勤参考</th>
+                    <th colspan="5">薪资构成</th>
+                    <th colspan="2">汇总</th>
+                    <th colspan="2"></th>
+                  </tr>
+                  <tr>
+                    <th></th><th>项目</th><th>姓名</th><th>状态</th>
+                    <th class="num">出勤</th><th class="num">应出勤</th><th class="num">系数</th>
+                    <th class="num">基本工资</th><th class="num">绩效工资</th><th class="num">补贴/扣款</th>
+                    <th class="num">社保合计</th><th class="num">本月个税</th>
+                    <th class="num">应发合计</th><th class="num">实发工资</th>
+                    <th>操作</th><th>备注</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <template v-for="r in typeFiltered[tp]" :key="r.staff_id">
+                    <tr
+                      :class="{ 'pay-sel': typeSel[tp] === r.staff_id, 'row-zero-pay': isZeroPayRow(r), 'row-adjusted': isAdjusted(r) }"
+                      @click="toggleExpand(tp, r.staff_id)"
+                    >
+                      <td class="exp">{{ isExpanded(tp, r.staff_id) ? '▾' : '▸' }}</td>
+                      <td>{{ r.project }}</td>
+                      <td class="pay-name">{{ r.name }}<span v-if="isAdjusted(r)" class="tag orange" style="margin-left:4px" title="本月有人工微调">调</span></td>
+                      <td><span :class="`tag ${STATUS_TAG[r.status] || 'gray'}`">{{ r.status }}</span></td>
+                      <td class="num">{{ r.act_att }}</td><td class="num">{{ r.req_att }}</td>
+                      <td class="num">{{ r.coef }}</td>
+                      <td class="num" :class="{ 'cell-zero': !hasVal(r.base_pay) }">{{ hasVal(r.base_pay) ? money(r.base_pay) : '—' }}</td>
+                      <td class="num" :class="{ 'cell-zero': !hasVal(r.perf_pay) }">{{ hasVal(r.perf_pay) ? money(r.perf_pay) : '—' }}</td>
+                      <td class="num" :class="{ 'cell-zero': !subsidyDeductionNet(r) }" :title="subsidyTip(r)">{{ subsidyDeductionNet(r) ? money(subsidyDeductionNet(r)) : '—' }}</td>
+                      <td class="num" :class="{ 'cell-zero': !hasVal(r.soc_total) }">{{ hasVal(r.soc_total) ? money(r.soc_total) : '—' }}</td>
+                      <td class="num" :class="{ 'cell-zero': !hasVal(r.actual_tax) }">{{ hasVal(r.actual_tax) ? money(r.actual_tax) : '—' }}</td>
+                      <td class="num" style="font-weight:700" :class="{ 'cell-zero': !hasVal(r.gross) }">{{ hasVal(r.gross) ? money(r.gross) : '—' }}</td>
+                      <td class="num" :class="isZeroPayRow(r) ? 'zero-pay' : 'pay-pos'" :title="isZeroPayRow(r) ? `实发${r.net}元（出勤${r.act_att ?? 0}天）` : ''">{{ hasVal(r.net) ? money(r.net) : '—' }}</td>
+                      <td><button class="btn sm" :disabled="!!typeAdjustReason(tp)" :title="typeAdjustReason(tp) || '人工微调该行薪资'" @click.stop="openAdjust(r)">微调</button></td>
+                      <td class="remark-cell">{{ r.remark || '' }}</td>
+                    </tr>
+                    <tr v-if="isExpanded(tp, r.staff_id)" class="detail-row">
+                      <td colspan="16"><PayrollRowDetail :row="r" /></td>
+                    </tr>
+                  </template>
+                </tbody>
+                <tfoot v-if="typeFiltered[tp].length">
+                  <tr style="background:var(--success-bg);font-weight:bold">
+                    <td colspan="7" style="text-align:right">合计（{{ typeFiltered[tp].length }}人）：</td>
+                    <td class="num">{{ money(typeTot[tp].sums.base_pay) }}</td>
+                    <td class="num">{{ money(typeTot[tp].sums.perf_pay) }}</td>
+                    <td class="num">{{ money(subsidyDeductionSum(typeTot[tp].sums)) }}</td>
+                    <td class="num">{{ money(typeTot[tp].sums.soc_total) }}</td>
+                    <td class="num">{{ money(typeTot[tp].sums.actual_tax) }}</td>
+                    <td class="num" style="font-weight:bold">{{ money(typeTot[tp].sums.gross) }}</td>
+                    <td class="num" style="color:var(--success);font-weight:bold">{{ money(typeTot[tp].sums.net) }}</td>
+                    <td></td><td></td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+            <!-- 完整视图（沿用原 34 列） -->
+            <div v-else class="table-wrap" style="overflow-x:auto">
               <table class="tb" :ref="(el) => (typeTableEls[tp] = el)">
                 <thead><tr>
                   <th v-for="h in payHeadsData" :key="h">{{ h }}</th>
@@ -494,8 +669,9 @@ import { money } from '@/utils/format'
 import { toast } from '@/utils/toast'
 import { initStickyCols } from '@/utils/dom'
 import { vDisableWheel } from '@/directives/disableWheel'
-import { ADJUST_GROUPS, FIELD_CN, computeAdjustChanges, payTotalRow, payDeptOptions, filterPayRows, isQuarterEndMonth, coefEntryLabel, isZeroPayRow, buildCalcNotice, archiveBlockerText, formatLogChanges, formatLogTime, adjustDisabledReason, lockedRecalcConfirmText } from './payrollLogic'
+import { ADJUST_GROUPS, FIELD_CN, computeAdjustChanges, payTotalRow, payDeptOptions, filterPayRows, isQuarterEndMonth, coefEntryLabel, isZeroPayRow, buildCalcNotice, archiveBlockerText, formatLogChanges, formatLogTime, adjustDisabledReason, lockedRecalcConfirmText, SUBSIDY_FIELDS, DEDUCT_FIELDS, subsidyDeductionNet, subsidyDeductionBreakdown } from './payrollLogic'
 import ResultNotice from './ResultNotice.vue'
+import PayrollRowDetail from './PayrollRowDetail.vue'
 import Icon from '@/components/Icon.vue'
 import EmptyState from '@/components/EmptyState.vue'
 
@@ -539,6 +715,13 @@ const TP_META = {
 }
 
 const payTab = ref('emp')
+// 视图与操作区折叠（精简视图为默认，完整视图保留原 34 列）
+const fullView = ref(false)
+const showMoreOps = ref(false)
+const projPanelOpen = ref(false)
+const projPanelTab = ref('all')
+// 行展开状态：按 tab 维度隔离，避免切换 tab 时串行
+const expandedRows = reactive({ emp: {}, mgr: {}, case: {}, hq: {} })
 const calcProjects = ref(auth.projects.slice())
 const calcMsg = ref('')
 const calcNotice = ref(null)
@@ -598,6 +781,73 @@ const deleteDialog = reactive({ show: false, loading: false, deleting: false, sc
 const deleteLogsDialog = reactive({ show: false, loading: false, logs: [] })
 
 const projChecks = computed(() => auth.projects.filter((p) => p !== '物业总部'))
+
+// 各项目当月核算进度（数据来自 /api/attendance/status 的扩展字段）
+const projStatusList = computed(() => {
+  const map = {}
+  for (const p of attStatus.value.projects || []) map[p.project] = p
+  return projChecks.value.map((name) => {
+    const s = map[name] || {}
+    return {
+      project: name,
+      calculated: !!s.calculated,
+      calc_archived: !!s.calc_archived,
+      calc_count: Number(s.calc_count) || 0,
+      uploaded: !!s.uploaded,
+      has_data: !!s.has_data,
+      count: Number(s.count) || 0,
+      uploaded_at: s.uploaded_at || '',
+    }
+  })
+})
+const projPanelRows = computed(() => (projPanelTab.value === 'todo'
+  ? projStatusList.value.filter((p) => !p.calculated)
+  : projStatusList.value))
+const pendingCalcCount = computed(() => projStatusList.value.filter((p) => !p.calculated).length)
+const calcDoneCount = computed(() => projStatusList.value.filter((p) => p.calculated).length)
+const calcArchivedCount = computed(() => projStatusList.value.filter((p) => p.calc_archived).length)
+const calcSelCount = computed(() => calcProjects.value.filter((p) => projChecks.value.includes(p)).length)
+
+/** 一键勾选所有尚未核算的项目 */
+function selectPendingProjects() {
+  calcProjects.value = projStatusList.value.filter((p) => !p.calculated).map((p) => p.project)
+}
+
+/** 项目行悬停提示：说明考勤、核算、归档三个环节的当前状态 */
+function projRowTip(p) {
+  const att = p.has_data
+    ? `考勤已上传 ${p.count} 人（${p.uploaded ? '已锁定' : '未锁定'}）${p.uploaded_at ? ` ${p.uploaded_at}` : ''}`
+    : '考勤尚未上传'
+  const calc = p.calculated ? `工资已核算 ${p.calc_count} 人` : '本月尚未核算'
+  const arch = p.calculated ? (p.calc_archived ? '已归档锁定' : '未归档') : '—'
+  return `考勤：${att}｜核算：${calc}｜归档：${arch}`
+}
+
+// 行展开：同一 tab 内可同时展开多行
+function toggleExpand(tabKey, staffId) {
+  const bucket = expandedRows[tabKey]
+  if (bucket[staffId]) delete bucket[staffId]
+  else bucket[staffId] = true
+}
+function isExpanded(tabKey, staffId) {
+  return !!expandedRows[tabKey][staffId]
+}
+/** 金额是否有值：0/空一律视为无值，界面显示浅灰破折号 */
+function hasVal(v) {
+  return (Number(v) || 0) !== 0
+}
+/** 精简视图「补贴/扣款」单元格的悬停明细 */
+function subsidyTip(row) {
+  const list = subsidyDeductionBreakdown(row)
+  if (!list.length) return '本月无补贴与扣款'
+  return list.map((x) => `${x.label} ${x.amount > 0 ? '+' : ''}${x.amount}`).join('，')
+}
+/** 合计行的「补贴/扣款」净额（口径与单行一致） */
+function subsidyDeductionSum(sums) {
+  const plus = SUBSIDY_FIELDS.reduce((s, [f]) => s + (Number(sums[f]) || 0), 0)
+  const minus = DEDUCT_FIELDS.reduce((s, [f]) => s + (Number(sums[f]) || 0), 0)
+  return Math.round((plus - minus) * 100) / 100
+}
 
 const empFiltered = computed(() => filterPayRows(empRows.value, payProjFilter.value, payDeptFilter.value))
 const payDepts = computed(() => payDeptOptions(empRows.value, payProjFilter.value))
@@ -751,7 +1001,7 @@ async function loadType(tp) {
     typeArchived[tp] = !!data.archived
     typeProjFilter[tp] = ''
     typeSel[tp] = ''
-    nextTick(() => initStickyCols(typeTableEls[tp], 4))
+    if (fullView.value) nextTick(() => initStickyCols(typeTableEls[tp], 4))
     loadCoefStatus(tp)
   } catch (e) { typeErr[tp] = e.message }
 }
@@ -768,8 +1018,10 @@ function reloadActive() {
 }
 
 watch(() => ui.month, reloadActive)
-// 前四列吸附（复刻 initStickyCols）：数据/筛选/tab 变化后重新测量
-watch([empFiltered, payTab], () => nextTick(() => initStickyCols(payTable.value, 4)))
+// 前四列吸附（复刻 initStickyCols）：数据/筛选/tab/视图变化后重新测量
+watch([empFiltered, payTab, fullView], () => nextTick(() => {
+  if (fullView.value) initStickyCols(payTable.value, 4)
+}))
 
 function toggleCalcProj(p, on) {
   if (on && !calcProjects.value.includes(p)) calcProjects.value = [...calcProjects.value, p]
@@ -946,6 +1198,8 @@ async function setArchiveType(tp, locked) {
 
 // 归档按钮通过事件委托响应（v-html 内无法绑定 Vue 事件）
 function onCardClick(e) {
+  // 点击项目下拉以外区域时收起面板
+  if (!(e.target.closest && e.target.closest('.proj-picker'))) projPanelOpen.value = false
   const act = e.target.closest && e.target.closest('[data-act]')
   if (!act) return
   const locked = act.dataset.act === 'lock'
@@ -1132,5 +1386,243 @@ td.pay-pos {
   word-break: break-all;
   color: #64748b;
   font-size: 12px;
+}
+
+/* ===== 精简视图 ===== */
+.pay-compact thead .grp th {
+  background: #EEF2FF;
+  color: var(--brand-700);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: center;
+  border-bottom: none;
+  padding: 5px 8px;
+  position: static;
+}
+.pay-compact td.exp,
+.pay-compact th:first-child {
+  width: 26px;
+  text-align: center;
+  color: var(--text-4);
+  user-select: none;
+  font-size: 10px;
+  padding: 4px 0;
+}
+.pay-compact tbody tr {
+  cursor: pointer;
+}
+.pay-name {
+  font-weight: 600;
+}
+/* 金额为 0 的单元格显示浅灰破折号，突出非零值 */
+table.tb .cell-zero {
+  color: var(--text-4);
+}
+/* 行展开明细 */
+tr.detail-row td,
+tr.detail-row:hover td {
+  background: #FAFCFF !important;
+  padding: 12px 16px 14px 44px !important;
+  cursor: default;
+  white-space: normal;
+  border-bottom: 1px solid var(--border);
+}
+/* ===== 精简/完整视图切换 ===== */
+.view-toggle {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: var(--r-s);
+  overflow: hidden;
+  flex: none;
+}
+.view-toggle button {
+  padding: 3px 11px;
+  font-size: 11.5px;
+  border: none;
+  background: var(--bg-card);
+  color: var(--text-2);
+  cursor: pointer;
+  font-weight: 500;
+}
+.view-toggle button.on {
+  background: var(--brand-600);
+  color: #fff;
+}
+/* ===== 核算项目下拉（含各项目核算/归档状态） ===== */
+.proj-picker {
+  position: relative;
+  display: inline-block;
+}
+.proj-picker-btn {
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-s);
+  background: var(--bg-card);
+  font-size: 13px;
+  color: var(--text-1);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: inherit;
+}
+.proj-picker-btn:hover {
+  border-color: var(--brand-500);
+}
+.proj-picker-btn .cnt {
+  background: var(--brand-50);
+  color: var(--brand-700);
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-weight: 600;
+  font-size: 11.5px;
+}
+.proj-picker-btn .pend {
+  background: var(--warning-bg);
+  color: #C25D00;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-weight: 600;
+  font-size: 11px;
+}
+.proj-picker-btn .caret {
+  font-size: 9px;
+  color: var(--text-3);
+}
+.proj-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 60;
+  width: 396px;
+  max-height: 60vh;
+  overflow-y: auto;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--r-m);
+  box-shadow: var(--sh-2);
+  display: flex;
+  flex-direction: column;
+}
+.pp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--divider);
+  font-size: 11.5px;
+  color: var(--text-3);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+.pp-head b {
+  color: var(--brand-700);
+  font-weight: 700;
+}
+.pp-tabs {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: var(--r-s);
+  overflow: hidden;
+  background: var(--bg-card);
+}
+.pp-tabs button {
+  padding: 2px 9px;
+  font-size: 11px;
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  font-family: inherit;
+}
+.pp-tabs button.on {
+  background: var(--brand-600);
+  color: #fff;
+}
+.p-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  font-size: 13px;
+  cursor: pointer;
+  border-bottom: 1px solid var(--divider);
+  margin: 0;
+  color: var(--text-1);
+}
+.p-row:hover {
+  background: var(--brand-50);
+}
+.p-row .pname {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pmarks {
+  display: inline-flex;
+  gap: 4px;
+  flex: none;
+}
+.pstat {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.pstat.ok {
+  background: var(--success-bg);
+  color: #0E8A22;
+}
+.pstat.no {
+  background: var(--warning-bg);
+  color: #C25D00;
+}
+.pstat.arch {
+  background: #F1ECFF;
+  color: #6A2FD9;
+}
+.pstat.unarch {
+  background: var(--divider);
+  color: var(--text-3);
+}
+.pp-empty {
+  padding: 14px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-3);
+}
+.pp-foot {
+  display: flex;
+  gap: 6px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--divider);
+  background: var(--bg-subtle);
+  position: sticky;
+  bottom: 0;
+}
+.pp-legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px 8px;
+  border-top: 1px solid var(--divider);
+  background: var(--bg-card);
+}
+/* 操作区高级选项 */
+.op-more-row {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--divider);
+}
+.ap-meta {
+  font-size: 12px;
+  color: var(--text-3);
+  white-space: nowrap;
 }
 </style>

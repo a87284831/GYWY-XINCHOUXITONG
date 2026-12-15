@@ -41,17 +41,29 @@ class AttendanceController extends ApiController
             $projects->where('name', $account->project_name);
         }
         $records = DB::table('payroll_attendance')->where('year_month', $ym)->get()->keyBy('project_name');
-        $result = $projects->get()->map(fn ($project) => [
-            'project' => $project->name,
-            // 薪资口径：已锁定才算"已上传"
-            'uploaded' => isset($records[$project->name]) && (bool) $records[$project->name]->locked,
-            'has_data' => isset($records[$project->name]),
-            'count' => isset($records[$project->name]) ? count($this->jsonValue($records[$project->name]->rows) ?: []) : 0,
-            'uploaded_at' => isset($records[$project->name]) ? $records[$project->name]->updated_at : '',
-            'locked' => isset($records[$project->name]) ? (bool) $records[$project->name]->locked : false,
-            'locked_at' => isset($records[$project->name]) && $records[$project->name]->locked_at ? (string) $records[$project->name]->locked_at : '',
-            'locked_by' => isset($records[$project->name]) ? (string) ($records[$project->name]->locked_by ?? '') : '',
-        ])->values();
+        // 工资核算状态（按项目）：仅统计员工行，口径与 allArchived 一致，供核算页显示"已核算/已归档"
+        $calcMap = DB::table('payroll_results')->where('year_month', $ym)
+            ->where('is_manager_row', false)->where('is_case_row', false)->where('is_hq_row', false)
+            ->select('project_name', DB::raw('COUNT(*) AS cnt'), DB::raw('MIN(archived) AS all_archived'))
+            ->groupBy('project_name')->get()->keyBy('project_name');
+        $result = $projects->get()->map(function ($project) use ($records, $calcMap) {
+            $calc = $calcMap[$project->name] ?? null;
+            return [
+                'project' => $project->name,
+                // 薪资口径：已锁定才算"已上传"
+                'uploaded' => isset($records[$project->name]) && (bool) $records[$project->name]->locked,
+                'has_data' => isset($records[$project->name]),
+                'count' => isset($records[$project->name]) ? count($this->jsonValue($records[$project->name]->rows) ?: []) : 0,
+                'uploaded_at' => isset($records[$project->name]) ? $records[$project->name]->updated_at : '',
+                'locked' => isset($records[$project->name]) ? (bool) $records[$project->name]->locked : false,
+                'locked_at' => isset($records[$project->name]) && $records[$project->name]->locked_at ? (string) $records[$project->name]->locked_at : '',
+                'locked_by' => isset($records[$project->name]) ? (string) ($records[$project->name]->locked_by ?? '') : '',
+                // 该项目当月的工资核算进度
+                'calculated' => $calc !== null,
+                'calc_count' => $calc ? (int) $calc->cnt : 0,
+                'calc_archived' => $calc !== null && (int) $calc->all_archived === 1,
+            ];
+        })->values();
         // 虚拟汇总选项（管理人员/案场人员）当月是否有数据：控制前端查看/导出按钮按月置灰
         $virtual = [];
         foreach (\App\Services\PayrollCalculator::ATT_VIRTUAL_GROUPS as $vKey => $g) {
