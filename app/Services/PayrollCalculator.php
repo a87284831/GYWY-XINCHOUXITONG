@@ -64,6 +64,12 @@ class PayrollCalculator
     ];
     private const DEFAULT_NET   = 'gross - soc_total - actual_tax - welfare';
 
+    /**
+     * 实发下限保护台账（staff_id => 原负值）。
+     * 实发按公式算出负数时一律置 0 落库（2026-12-16 口径），原值仅用于在核算结果里给出提示，不写库。
+     */
+    private array $netFloored = [];
+
     public function __construct(private readonly CalcRules $rules = new CalcRules()) {}
 
     /** 总部载体项目名（与 payroll_projects 表一致）：该项目人员走自己的考勤/工资入口，不计入跨项目管理表 */
@@ -248,6 +254,8 @@ class PayrollCalculator
      */
     private function calculateGroup(string $ym, string $category, array $flags, ?array $projects = null): array
     {
+        // 每轮核算清空实发下限台账，避免上一轮残留导致误报
+        $this->netFloored = [];
         [$isManager, $isCase, $isHq] = $flags;
         $symbols   = self::symbols();
         $attBlocks = DB::table('payroll_attendance')->where('year_month', $ym)->where('locked', true)->get()->keyBy('project_name');
@@ -362,9 +370,16 @@ class PayrollCalculator
                     'level' => 'danger',
                 ];
             }
-            // 行级 warnings（Task 2）：合法 0/负实发（info）与绩效配置缺失（danger）。
+            // 行级 warnings（Task 2）：实发负值被 0 下限保护（info）、合法 0 实发（info）与绩效配置缺失（danger）。
             // 行照常生成落库（只有 Task 1 基数缺失才跳过）；顺序：先 net info 再 perf danger。
-            if ((float)($row['net'] ?? 0) <= 0.0) {
+            $floored = $this->netFloored[(int) ($row['staff_id'] ?? 0)] ?? null;
+            if ($floored !== null) {
+                $warnings[] = [
+                    'name' => $row['name'], 'project' => $row['project'],
+                    'reason' => '原实发 ' . $floored . ' 元（出勤' . $row['act_att'] . '天，应发不足以覆盖社保/个税/扣款），已按 0 处理；如需向员工补扣请人工微调后重算',
+                    'level' => 'info',
+                ];
+            } elseif ((float)($row['net'] ?? 0) <= 0.0) {
                 $warnings[] = [
                     'name' => $row['name'], 'project' => $row['project'],
                     'reason' => '实发' . $row['net'] . '元（出勤' . $row['act_att'] . '天），请确认是否为产假/停薪等合法情形',
@@ -1290,6 +1305,11 @@ class PayrollCalculator
         if ($err = $this->rules->getLastError()) {
             throw new RuntimeException("实发公式计算失败（员工 {$person->name}）：{$err['error']}；表达式：{$err['expr']}");
         }
+        // 实发下限保护：负数一律按 0 落库，原负值记入台账供核算结果提示（避免员工倒贴、账目出现负工资）
+        if ($net < 0) {
+            $this->netFloored[(int) $person->legacy_id] = round($net, 2);
+            $net = 0.0;
+        }
         // 核算时个税补差恒为 0（tax_diff 是微调修正项，落库占位 0；微调重算时才叠加，见 recomputeDerived）
 
         $__cfResult = [];
@@ -1339,9 +1359,20 @@ class PayrollCalculator
         return $rowData;
     }
 
+    /**
+     * 实发下限保护台账：本轮核算/微调中被置 0 的原始负值（staff_id => 原实发）。
+     * 仅用于给前端提示，不落库。
+     */
+    public function netFloorLog(): array
+    {
+        return $this->netFloored;
+    }
+
     /** 微调后重算派生列（gross/net/tax），保持行内其它字段不变。 */
     public function recomputeDerived(array $row, ?int $staffId = null, ?string $ym = null): array
     {
+        // 每次微调重算只反映本次的实发下限修正，先清空上一轮台账
+        $this->netFloored = [];
         // 与核算同口径（问题1 方案A）：进公式的分项一律先到分，保证行内勾稽
         $m2 = static fn($v) => round((float)($v ?? 0), 2);
         $vars = [
@@ -1447,6 +1478,11 @@ class PayrollCalculator
         }
         // 个税补差：公式外人工修正项（可正可负），直接计入实发、不参与计税；旧行无此字段按 0 处理
         $net = round($net + (float)($row['tax_diff'] ?? 0), 2);
+        // 实发下限保护：负数按 0（与核算口径一致），原值记入台账供微调接口回传提示
+        if ($net < 0) {
+            $this->netFloored[(int) ($staffId ?? 0)] = round($net, 2);
+            $net = 0.0;
+        }
 
         $row['gross'] = $gross;
         $row['actual_tax'] = $tax;

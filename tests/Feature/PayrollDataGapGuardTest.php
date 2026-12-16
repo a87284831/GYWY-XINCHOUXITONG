@@ -288,9 +288,9 @@ class PayrollDataGapGuardTest extends TestCase
         $this->assertStringContainsString('出勤', $w['reason']);
     }
 
-    public function test_net_negative_produces_info_warning_with_negative_amount(): void
+    public function test_net_negative_is_floored_to_zero_with_notice(): void
     {
-        // 整月全公休 + 社保扣款 > gross → net<0；info warning reason 含负金额
+        // 整月全公休 + 社保扣款 > gross → 公式实发为负；按 0 下限保护落库 0，并提示原始负值
         $this->seedRules();
         $this->seedStaff(1, '吴十一', 6000, 5000);
 
@@ -302,17 +302,15 @@ class PayrollDataGapGuardTest extends TestCase
 
         $this->assertSame(1, $r['result']['count']);
         $row = $r['rows'][1];
-        $net = (float) $row['net'];
-        $this->assertLessThan(0, $net, '社保扣款合计大于应发时 net 应为负');
+        $this->assertEquals(0.0, (float) $row['net'], '实发为负时必须按 0 落库，不得出现负工资');
         $warnings = $r['result']['warnings'];
         $this->assertCount(1, $warnings);
         $w = $warnings[0];
         $this->assertSame('info', $w['level']);
         $this->assertSame('吴十一', $w['name']);
-        $this->assertStringContainsString('实发', $w['reason']);
-        // reason 中应能解析到负号（-）；最稳妥断言含 (string)net 值前缀，如 -1000
-        $negativePrefix = (string) $net;
-        $this->assertStringContainsString($negativePrefix, $w['reason']);
+        $this->assertStringContainsString('已按 0 处理', $w['reason']);
+        // reason 中带出原始负值（含负号），便于 HR 核对需补扣金额
+        $this->assertStringContainsString('-', $w['reason']);
     }
 
     private function seedManagerRules(): void

@@ -1107,6 +1107,7 @@ async function confirmImport() {
     const r = await api('/api/payroll/import-history', { form })
     let msg = `导入完成：处理 ${r.sheets} 个月份，新增 ${r.inserted} 行，更新 ${r.updated} 行`
     if (r.skipped_before_hire) msg += `，跳过入职前 ${r.skipped_before_hire} 行`
+    if (r.net_floored) msg += `，实发为负已按 0 处理 ${r.net_floored} 行`
     if (r.errors && r.errors.length) {
       msg += '\n⚠ ' + r.errors.slice(0, 15).join('\n')
       if (r.errors.length > 15) msg += `\n...等共 ${r.errors.length} 条`
@@ -1261,9 +1262,13 @@ async function saveAdjust() {
   const changes = computeAdjustChanges(adjRow.value, adjValues, adjRemark.value)
   if (!Object.keys(changes).length) { closeAdjust(); return toast('没有修改') }
   try {
-    await api('/api/payroll/adjust', { body: { ym: ui.month, staff_id: adjRow.value.staff_id, fields: changes, reason } })
+    const r = await api('/api/payroll/adjust', { body: { ym: ui.month, staff_id: adjRow.value.staff_id, fields: changes, reason } })
     closeAdjust()
-    toast('微调已保存，个税已联动重算')
+    if (r && r.net_floored_raw != null && Number(r.net_floored_raw) < 0) {
+      toast(`微调已保存；因应发不足以覆盖社保/个税/扣款，实发原为 ${Number(r.net_floored_raw).toFixed(2)} 元，已按 0 处理`)
+    } else {
+      toast('微调已保存，个税已联动重算')
+    }
     loadPayroll()
     if (payTab.value !== 'emp') loadType(payTab.value)
   } catch (e) { alert(e.message) }

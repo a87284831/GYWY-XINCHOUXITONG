@@ -404,6 +404,9 @@ class PayrollWriteController extends ApiController
             report($e);
             return response()->json(['ok' => false, 'error' => '微调重算失败：' . $e->getMessage()], 400);
         }
+        // 实发下限保护台账：微调后若实发被置 0，把原始负值回传给前端提示
+        $netFlooredRaw = null;
+        foreach ($calc->netFloorLog() as $v) { $netFlooredRaw = $v; break; }
         // 用户显式改过 actual_tax → 覆盖回去并按公式重算 net（叠加个税补差，口径与核算/微调重算一致）
         if ($userGaveTax) {
             $row['actual_tax'] = round((float)$changes['actual_tax'], 2);
@@ -417,7 +420,13 @@ class PayrollWriteController extends ApiController
             if ($rules->getLastError()) {
                 return response()->json(['ok' => false, 'error' => '实发公式计算失败：' . ($rules->getLastError()['error'] ?? '未知错误')], 400);
             }
-            $row['net'] = round($net + (float)($row['tax_diff'] ?? 0), 2);
+            $net = round($net + (float)($row['tax_diff'] ?? 0), 2);
+            // 实发下限保护：负数按 0（与核算口径一致），原值用于回传提示
+            if ($net < 0) {
+                $netFlooredRaw = round($net, 2);
+                $net = 0.0;
+            }
+            $row['net'] = $net;
         }
 
         $operator = (string) ($account->name ?? $account->username ?? 'admin');
@@ -452,7 +461,7 @@ class PayrollWriteController extends ApiController
             return response()->json(['ok' => false, 'error' => '微调保存失败，工资与日志已回滚：' . $e->getMessage()], 500);
         }
 
-        return response()->json(['ok' => true, 'row' => $row]);
+        return response()->json(['ok' => true, 'row' => $row, 'net_floored_raw' => $netFlooredRaw]);
     }
 
     /**
@@ -612,7 +621,7 @@ class PayrollWriteController extends ApiController
             return response()->json(['ok' => false, 'error' => '文件无法解析：' . $e->getMessage()], 400);
         }
 
-        $stats = ['sheets' => 0, 'inserted' => 0, 'updated' => 0, 'skipped_before_hire' => 0, 'errors' => [], 'error_rows' => []];
+        $stats = ['sheets' => 0, 'inserted' => 0, 'updated' => 0, 'skipped_before_hire' => 0, 'net_floored' => 0, 'errors' => [], 'error_rows' => []];
         $staffCache = []; // "name|project" => staff object 或 false
 
         foreach ($spreadsheet->getAllSheets() as $sheet) {
@@ -818,6 +827,11 @@ class PayrollWriteController extends ApiController
                 // 实发：Excel 有值用 Excel；否则按系统公式 应发-五险一金-个税-已发福利
                 $netExcel = $num('net', $row);
                 $net = $netExcel !== null ? round($netExcel, 2) : round($gross - $soc - $tax - $welfare, 2);
+                // 实发下限保护：负数一律按 0 入库（与核算口径一致），并统计被修正行数
+                if ($net < 0) {
+                    $stats['net_floored']++;
+                    $net = 0.0;
+                }
 
                 // 文本列：Excel 有值用 Excel，空值回退人员档案
                 $department = $txt('department', $row);
@@ -902,6 +916,7 @@ class PayrollWriteController extends ApiController
             'inserted' => $stats['inserted'],
             'updated' => $stats['updated'],
             'skipped_before_hire' => $stats['skipped_before_hire'],
+            'net_floored' => $stats['net_floored'],
             'errors' => $stats['errors'],
             'error_file' => $errorFile,
         ]);
