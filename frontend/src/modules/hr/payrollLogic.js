@@ -312,6 +312,16 @@ export function formatLogTime(ts) {
 }
 
 /**
+ * 微调日志按上方「项目筛选」过滤：project 为空 = 全部项目；
+ * 过滤后再截取最新 limit 条（后端已按时间倒序）。
+ */
+export function filterAdjustLogs(logs, project, limit = 50) {
+  const list = Array.isArray(logs) ? logs : []
+  const filtered = project ? list.filter((l) => (l && l.project) === project) : list
+  return Number.isFinite(limit) && limit > 0 ? filtered.slice(0, limit) : filtered
+}
+
+/**
  * 微调按钮禁用原因（问题5）：返回 null 表示可微调，否则返回给用户的明确提示。
  * 已锁定优先于角色判断（锁定状态对任何角色都禁止微调）。
  */

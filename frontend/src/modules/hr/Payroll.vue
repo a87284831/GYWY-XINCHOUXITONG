@@ -220,18 +220,18 @@
             </table>
           </div>
           <div class="hint">点击"微调"可对单人补贴/扣款/社保/个税等字段人工修正（留存操作日志）。归档后禁止修改、重传考勤、重算，仅超管可解锁。微调日志见下方。</div>
-          <template v-if="empLogs.length">
+          <template v-if="empLogsAll.length">
             <div class="adj-log-card">
               <div class="adj-log-head">
                 <div class="adj-log-ttl">
                   <span class="adj-log-dot"></span>
                   <h3>微调日志</h3>
                   <span class="adj-log-cnt">{{ empLogs.length }} 条</span>
-                  <span class="adj-log-sub">本月 · 最新在前</span>
+                  <span class="adj-log-sub">{{ payProjFilter ? `项目：${payProjFilter}` : '全部项目' }} · 最新在前</span>
                 </div>
                 <button v-if="isAdmin" class="btn sm" @click="exportAdjustLogs">导出日志</button>
               </div>
-              <PayrollAdjustLogTable :logs="empLogs" />
+              <PayrollAdjustLogTable :logs="empLogs" show-project :empty-text="payProjFilter ? '该项目暂无微调记录' : '暂无微调记录'" />
             </div>
           </template>
         </template>
@@ -417,12 +417,12 @@
                   <div class="adj-log-ttl">
                     <span class="adj-log-dot"></span>
                     <h3>微调日志</h3>
-                    <span class="adj-log-cnt">{{ typeLogs[tp].length }} 条</span>
-                    <span class="adj-log-sub">本月 · 最新在前</span>
+                    <span class="adj-log-cnt">{{ typeLogsView[tp].length }} 条</span>
+                    <span class="adj-log-sub">{{ typeProjFilter[tp] ? `项目：${typeProjFilter[tp]}` : '全部项目' }} · 最新在前</span>
                   </div>
                   <button v-if="isAdmin" class="btn sm" @click="exportAdjustLogs">导出日志</button>
                 </div>
-                <PayrollAdjustLogTable :logs="typeLogs[tp]" show-project />
+                <PayrollAdjustLogTable :logs="typeLogsView[tp]" show-project :empty-text="typeProjFilter[tp] ? '该项目暂无微调记录' : '暂无微调记录'" />
               </div>
             </template>
           </template>
@@ -658,7 +658,7 @@ import { money } from '@/utils/format'
 import { toast } from '@/utils/toast'
 import { initStickyCols } from '@/utils/dom'
 import { vDisableWheel } from '@/directives/disableWheel'
-import { ADJUST_GROUPS, FIELD_CN, computeAdjustChanges, payTotalRow, payDeptOptions, filterPayRows, calcProjectFilterValue, isQuarterEndMonth, coefEntryLabel, isZeroPayRow, buildCalcNotice, archiveBlockerText, formatLogTime, adjustDisabledReason, lockedRecalcConfirmText, SUBSIDY_FIELDS, DEDUCT_FIELDS, subsidyDeductionNet, subsidyDeductionBreakdown } from './payrollLogic'
+import { ADJUST_GROUPS, FIELD_CN, computeAdjustChanges, payTotalRow, payDeptOptions, filterPayRows, calcProjectFilterValue, isQuarterEndMonth, coefEntryLabel, isZeroPayRow, buildCalcNotice, archiveBlockerText, formatLogTime, filterAdjustLogs, adjustDisabledReason, lockedRecalcConfirmText, SUBSIDY_FIELDS, DEDUCT_FIELDS, subsidyDeductionNet, subsidyDeductionBreakdown } from './payrollLogic'
 import ResultNotice from './ResultNotice.vue'
 import PayrollRowDetail from './PayrollRowDetail.vue'
 import PayrollAdjustLogTable from './PayrollAdjustLogTable.vue'
@@ -856,8 +856,14 @@ const typeTot = computed(() => ({
   hq: payTotalRow(typeFiltered.value.hq),
 }))
 
-// 微调日志：列表接口已按 id 倒序（最新在前），最多展示 50 条
-const empLogs = computed(() => (empMeta.value.logs || []).slice(0, 50))
+// 微调日志：列表接口已按 id 倒序（最新在前），按上方「项目筛选」过滤后最多展示 50 条
+const empLogsAll = computed(() => empMeta.value.logs || [])
+const empLogs = computed(() => filterAdjustLogs(empLogsAll.value, payProjFilter.value, 50))
+const typeLogsView = computed(() => ({
+  mgr: filterAdjustLogs(typeLogs.mgr, typeProjFilter.mgr, 50),
+  case: filterAdjustLogs(typeLogs.case, typeProjFilter.case, 50),
+  hq: filterAdjustLogs(typeLogs.hq, typeProjFilter.hq, 50),
+}))
 // 微调高亮：本月有微调日志的人员集合（后端 adjusted_staff_ids），行标黄+“调”标签
 function isAdjusted(r) {
   const ids = payTab.value === 'emp' ? (empMeta.value.adjusted_staff_ids || []) : (typeAdjusted[payTab.value] || [])
@@ -990,7 +996,7 @@ async function loadType(tp) {
     const [data, st] = await Promise.all([api(url), api(`/api/attendance/status?ym=${ui.month}`)])
     attStatus.value = st
     typeRows[tp] = data.rows || []
-    typeLogs[tp] = (data.logs || []).slice(0, 50)
+    typeLogs[tp] = data.logs || []
     typeAdjusted[tp] = data.adjusted_staff_ids || []
     typeArchived[tp] = !!data.archived
     typeProjFilter[tp] = ''

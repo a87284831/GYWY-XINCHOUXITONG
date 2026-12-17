@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   summaryTotals, computeAdjustChanges, payTotalRow, payDeptOptions, filterPayRows, calcProjectFilterValue,
   isZeroPayRow, groupNotices, buildCalcNotice, archiveBlockerText, formatLogChanges, formatLogTime,
-  logChangeItems, logNetCompare,
+  logChangeItems, logNetCompare, filterAdjustLogs,
   adjustDisabledReason, lockedRecalcConfirmText,
   subsidyTotal, deductTotal, subsidyDeductionNet, subsidyDeductionBreakdown,
 } from './payrollLogic'
@@ -345,6 +345,26 @@ describe('logChangeItems（微调日志标签式变更项）', () => {
   it('空变化返回空数组', () => {
     expect(logChangeItems([])).toEqual([])
     expect(logChangeItems(null)).toEqual([])
+  })
+})
+
+describe('filterAdjustLogs（微调日志按项目筛选）', () => {
+  const logs = [
+    { id: 3, project: '甲项目' },
+    { id: 2, project: '乙项目' },
+    { id: 1, project: '甲项目' },
+  ]
+  it('指定项目只保留该项目的日志并保持原顺序', () => {
+    expect(filterAdjustLogs(logs, '甲项目').map((l) => l.id)).toEqual([3, 1])
+  })
+  it('项目为空（全部项目）保留全部', () => {
+    expect(filterAdjustLogs(logs, '').map((l) => l.id)).toEqual([3, 2, 1])
+  })
+  it('先过滤再截取 limit 条', () => {
+    expect(filterAdjustLogs(logs, '甲项目', 1).map((l) => l.id)).toEqual([3])
+  })
+  it('空入参安全返回空数组', () => {
+    expect(filterAdjustLogs(null, '甲项目')).toEqual([])
   })
 })
 
