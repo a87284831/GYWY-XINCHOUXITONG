@@ -27,4 +27,30 @@ class ExampleTest extends TestCase
 
         $response->assertStatus(200);
     }
+
+    /**
+     * SPA 深链 fallback 的 index.html 必须禁缓存，防止前端发布后浏览器仍用旧 index/旧 JS。
+     */
+    public function test_spa_fallback_html_is_not_cached(): void
+    {
+        $index = public_path('app/index.html');
+        $existed = is_file($index);
+        if (!$existed) {
+            @mkdir(dirname($index), 0777, true);
+            file_put_contents($index, '<!DOCTYPE html><html><body>spa</body></html>');
+        }
+        try {
+            $response = $this->get('/app/payroll');
+
+            $response->assertStatus(200);
+            $cache = (string) $response->headers->get('Cache-Control');
+            $this->assertStringContainsString('no-cache', $cache);
+            $this->assertStringContainsString('no-store', $cache);
+            $this->assertStringContainsString('must-revalidate', $cache);
+        } finally {
+            if (!$existed) {
+                @unlink($index);
+            }
+        }
+    }
 }

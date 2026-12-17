@@ -28,6 +28,17 @@ Route::get('/parking.html', function () {
 
 // SPA fallback：前端 router 为 history 模式（base=/app/），深链/刷新时把 /app/{any} 交回 index.html
 // 静态文件（/app/assets/*、/app/index.html）由 PHP 内置服务器优先直返，不会进入此路由
+// 注意：HTML 必须显式 no-cache/no-store，否则浏览器会按 Last-Modified 启发式缓存旧 index.html，
+// 导致前端发布后仍加载旧 hash 的 JS/CSS（旧资源为 immutable 缓存，不会自动更新）。
 Route::get('/app/{any}', function () {
-    return response()->file(public_path('app/index.html'));
+    $path = public_path('app/index.html');
+    if (!is_file($path)) {
+        abort(404);
+    }
+    return response(file_get_contents($path), 200, [
+        'Content-Type' => 'text/html; charset=utf-8',
+        'Cache-Control' => 'no-cache, no-store, must-revalidate',
+        'Pragma' => 'no-cache',
+        'Expires' => '0',
+    ]);
 })->where('any', '.*');
