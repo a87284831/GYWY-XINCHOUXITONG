@@ -221,20 +221,17 @@
           </div>
           <div class="hint">点击"微调"可对单人补贴/扣款/社保/个税等字段人工修正（留存操作日志）。归档后禁止修改、重传考勤、重算，仅超管可解锁。微调日志见下方。</div>
           <template v-if="empLogs.length">
-            <h3 style="margin-top:14px">微调日志（本月 {{ empLogs.length }} 条，最新在前）<button v-if="isAdmin" class="btn sm" style="margin-left:8px" @click="exportAdjustLogs">导出日志</button></h3>
-            <div class="table-wrap" style="max-height:240px">
-              <table class="tb">
-                <thead><tr><th>时间</th><th>操作人</th><th>姓名</th><th>调整内容</th><th>调整后实发</th><th>原因</th></tr></thead>
-                <tbody>
-                  <tr v-for="l in empLogs" :key="l.id">
-                    <td style="white-space:nowrap">{{ formatLogTime(l.created_at) }}</td>
-                    <td>{{ l.operator }}</td><td>{{ l.staff_name }}</td>
-                    <td>{{ formatLogChanges(l.changes) }}</td>
-                    <td class="num">{{ l.row_after && l.row_after.net != null ? money(l.row_after.net) : '' }}</td>
-                    <td>{{ l.reason }}</td>
-                  </tr>
-                </tbody>
-              </table>
+            <div class="adj-log-card">
+              <div class="adj-log-head">
+                <div class="adj-log-ttl">
+                  <span class="adj-log-dot"></span>
+                  <h3>微调日志</h3>
+                  <span class="adj-log-cnt">{{ empLogs.length }} 条</span>
+                  <span class="adj-log-sub">本月 · 最新在前</span>
+                </div>
+                <button v-if="isAdmin" class="btn sm" @click="exportAdjustLogs">导出日志</button>
+              </div>
+              <PayrollAdjustLogTable :logs="empLogs" />
             </div>
           </template>
         </template>
@@ -415,20 +412,17 @@
             </div>
             <div class="hint">{{ TP_META[tp].tableHint }}</div>
             <template v-if="typeLogs[tp].length">
-              <h3 style="margin-top:14px">微调日志（本月 {{ typeLogs[tp].length }} 条，最新在前）<button v-if="isAdmin" class="btn sm" style="margin-left:8px" @click="exportAdjustLogs">导出日志</button></h3>
-              <div class="table-wrap" style="max-height:240px">
-                <table class="tb">
-                  <thead><tr><th>时间</th><th>操作人</th><th>项目</th><th>姓名</th><th>调整内容</th><th>调整后实发</th><th>原因</th></tr></thead>
-                  <tbody>
-                    <tr v-for="l in typeLogs[tp]" :key="l.id">
-                      <td style="white-space:nowrap">{{ formatLogTime(l.created_at) }}</td>
-                      <td>{{ l.operator }}</td><td>{{ l.project }}</td><td>{{ l.staff_name }}</td>
-                      <td>{{ formatLogChanges(l.changes) }}</td>
-                      <td class="num">{{ l.row_after && l.row_after.net != null ? money(l.row_after.net) : '' }}</td>
-                      <td>{{ l.reason }}</td>
-                    </tr>
-                  </tbody>
-                </table>
+              <div class="adj-log-card">
+                <div class="adj-log-head">
+                  <div class="adj-log-ttl">
+                    <span class="adj-log-dot"></span>
+                    <h3>微调日志</h3>
+                    <span class="adj-log-cnt">{{ typeLogs[tp].length }} 条</span>
+                    <span class="adj-log-sub">本月 · 最新在前</span>
+                  </div>
+                  <button v-if="isAdmin" class="btn sm" @click="exportAdjustLogs">导出日志</button>
+                </div>
+                <PayrollAdjustLogTable :logs="typeLogs[tp]" show-project />
               </div>
             </template>
           </template>
@@ -442,7 +436,7 @@
 
     <!-- 微调弹窗（复刻 openAdjust） -->
     <div v-if="adjRow" class="modal-mask" @mousedown.self="closeAdjust">
-      <div class="modal" v-disable-wheel style="width:780px;position:relative">
+      <div class="modal" v-disable-wheel style="width:900px;max-width:94vw;position:relative">
         <div @click="closeAdjust" title="关闭" style="position:absolute;top:10px;right:14px;width:30px;height:30px;line-height:30px;text-align:center;border-radius:50%;background:var(--bg-subtle);color:var(--text-3);font-size:16px;font-weight:600;cursor:pointer;z-index:20;box-shadow:0 0 0 4px var(--bg-card)"><Icon name="close" /></div>
         <h3>薪资微调 — {{ adjRow.name }}（{{ adjRow.project }}）</h3>
         <div class="msg info">修改后系统自动重算应发合计、个税累计预扣与实发工资；所有修改留存日志。</div>
@@ -462,24 +456,16 @@
           <label class="full">备注<input type="text" v-model="adjRemark" /></label>
           <label class="full">修改原因（记入日志）<input type="text" v-model="adjReason" placeholder="必填" /></label>
         </div>
-        <div style="margin-top:12px">
-          <h4 style="margin:0 0 6px;font-size:13px;color:var(--text-2)">历史微调记录（{{ adjHistory.length }} 条，最新在前）</h4>
-          <div class="table-wrap" style="max-height:160px">
-            <table class="tb">
-              <thead><tr><th>月份</th><th>时间</th><th>调整内容</th><th>调整后实发</th><th>原因</th><th>操作人</th></tr></thead>
-              <tbody>
-                <tr v-if="adjHistoryLoading"><td colspan="6" style="color:var(--text-3)">加载中…</td></tr>
-                <tr v-else-if="!adjHistory.length"><td colspan="6" style="color:var(--text-3)">该人员暂无历史微调记录</td></tr>
-                <tr v-for="l in adjHistory" v-else :key="l.id">
-                  <td>{{ l.ym }}</td>
-                  <td style="white-space:nowrap">{{ formatLogTime(l.created_at) }}</td>
-                  <td>{{ formatLogChanges(l.changes) }}</td>
-                  <td class="num">{{ l.row_after && l.row_after.net != null ? money(l.row_after.net) : '' }}</td>
-                  <td>{{ l.reason }}</td><td>{{ l.operator }}</td>
-                </tr>
-              </tbody>
-            </table>
+        <div style="margin-top:14px">
+          <div class="adj-log-head" style="margin-bottom:6px">
+            <div class="adj-log-ttl">
+              <span class="adj-log-dot"></span>
+              <h3 style="font-size:13px">历史微调记录</h3>
+              <span class="adj-log-cnt">{{ adjHistory.length }} 条</span>
+              <span class="adj-log-sub">最新在前</span>
+            </div>
           </div>
+          <PayrollAdjustLogTable :logs="adjHistory" show-month :loading="adjHistoryLoading" compact empty-text="该人员暂无历史微调记录" />
         </div>
         <div class="row end" style="margin-top:14px">
           <button class="btn" @click="closeAdjust">取消</button>
@@ -672,9 +658,10 @@ import { money } from '@/utils/format'
 import { toast } from '@/utils/toast'
 import { initStickyCols } from '@/utils/dom'
 import { vDisableWheel } from '@/directives/disableWheel'
-import { ADJUST_GROUPS, FIELD_CN, computeAdjustChanges, payTotalRow, payDeptOptions, filterPayRows, calcProjectFilterValue, isQuarterEndMonth, coefEntryLabel, isZeroPayRow, buildCalcNotice, archiveBlockerText, formatLogChanges, formatLogTime, adjustDisabledReason, lockedRecalcConfirmText, SUBSIDY_FIELDS, DEDUCT_FIELDS, subsidyDeductionNet, subsidyDeductionBreakdown } from './payrollLogic'
+import { ADJUST_GROUPS, FIELD_CN, computeAdjustChanges, payTotalRow, payDeptOptions, filterPayRows, calcProjectFilterValue, isQuarterEndMonth, coefEntryLabel, isZeroPayRow, buildCalcNotice, archiveBlockerText, formatLogTime, adjustDisabledReason, lockedRecalcConfirmText, SUBSIDY_FIELDS, DEDUCT_FIELDS, subsidyDeductionNet, subsidyDeductionBreakdown } from './payrollLogic'
 import ResultNotice from './ResultNotice.vue'
 import PayrollRowDetail from './PayrollRowDetail.vue'
+import PayrollAdjustLogTable from './PayrollAdjustLogTable.vue'
 import Icon from '@/components/Icon.vue'
 import EmptyState from '@/components/EmptyState.vue'
 
@@ -1416,6 +1403,57 @@ td.pay-pos {
   word-break: break-all;
   color: #64748b;
   font-size: 12px;
+}
+
+/* ===== 微调日志卡片 ===== */
+.adj-log-card {
+  margin-top: 16px;
+  padding: 12px 14px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-m);
+  background: var(--bg-card);
+  box-shadow: var(--sh-1);
+}
+.adj-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.adj-log-ttl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.adj-log-ttl h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-1);
+}
+.adj-log-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--brand-600);
+  box-shadow: 0 0 0 3px var(--brand-50);
+  flex: none;
+}
+.adj-log-cnt {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--brand-700);
+  background: var(--brand-50);
+  border-radius: 999px;
+  padding: 1px 8px;
+  line-height: 1.7;
+}
+.adj-log-sub {
+  font-size: 11.5px;
+  color: var(--text-3);
+  white-space: nowrap;
 }
 
 /* ===== 精简视图 ===== */

@@ -107,6 +107,9 @@ class PayrollAdjustLogTest extends TestCase
 
     public function test_each_adjust_appends_log_with_old_new_reason_and_operator(): void
     {
+        // 记录微调前实发，供校验日志 row_before 快照
+        $rowBefore = json_decode((string) DB::table('payroll_results')
+            ->where('year_month', self::YM)->where('staff_legacy_id', 2)->value('row_data'), true);
         // 第一次：月度奖励 100
         $this->adjust(['reward' => 100], '第一次加奖')->assertOk();
         // 第二次：缺卡扣款 30（不同字段，不得覆盖第一条日志）
@@ -136,6 +139,31 @@ class PayrollAdjustLogTest extends TestCase
         $this->assertArrayHasKey('gross', $snap);
         $this->assertArrayHasKey('net', $snap);
         $this->assertArrayHasKey('actual_tax', $snap);
+
+        // row_before 记录微调前实发，供前端展示「调整前 → 调整后实发」对比
+        $before = json_decode((string)$logs[0]->row_before, true);
+        $this->assertIsArray($before);
+        $this->assertArrayHasKey('net', $before);
+        $this->assertArrayHasKey('gross', $before);
+        $this->assertEqualsWithDelta((float)($rowBefore['net'] ?? 0), (float)$before['net'], 0.001);
+    }
+
+    public function test_adjust_log_time_is_converted_to_shanghai_and_before_net_returned(): void
+    {
+        $this->adjust(['reward' => 100], '时间与时区检查')->assertOk();
+        $db = DB::table('payroll_adjust_logs')->where('reason', '时间与时区检查')->first();
+        $this->assertNotNull($db);
+
+        $resp = $this->getJson('/api/payroll/adjust-logs?staff_id=2', ['X-Token' => $this->adminToken]);
+        $resp->assertOk();
+        $item = $resp->json('logs.0');
+        // 库内 created_at 按 UTC 存；接口返回北京时间（UTC+8）
+        $expected = \Carbon\Carbon::parse((string) $db->created_at, 'UTC')
+            ->setTimezone('Asia/Shanghai')->format('Y-m-d H:i:s');
+        $this->assertSame($expected, $item['created_at']);
+        $this->assertIsArray($item['row_before']);
+        $this->assertArrayHasKey('net', $item['row_before']);
+        $this->assertNotNull($item['row_before']['net']);
     }
 
     public function test_payroll_list_returns_logs_for_rows_in_scope(): void

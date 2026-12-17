@@ -262,19 +262,48 @@ function logNum(v) {
 }
 
 /**
+ * 微调日志 changes 数组（[{field, old, new}]）拆成结构化变更项，供标签式渲染：
+ * 返回 [{label, old, new}]；备注按文本处理（空串显示 (空)）。
+ */
+export function logChangeItems(changes) {
+  if (!Array.isArray(changes) || !changes.length) return []
+  return changes.map((c) => {
+    const label = FIELD_CN[c.field] || c.field
+    if (c.field === 'remark') {
+      const old = c.old === null || c.old === undefined || c.old === '' ? '(空)' : String(c.old)
+      return { label, old, new: c.new ? String(c.new) : '(空)' }
+    }
+    return { label, old: logNum(c.old), new: logNum(c.new) }
+  })
+}
+
+/**
  * 微调日志 changes 数组（[{field, old, new}]）渲染为单行文本：
  * 数字字段「中文名: 旧 → 新」；备注字段展示文本；多字段中文分号连接。
  */
 export function formatLogChanges(changes) {
-  if (!Array.isArray(changes) || !changes.length) return ''
-  return changes.map((c) => {
-    const label = FIELD_CN[c.field] || c.field
-    if (c.field === 'remark') {
-      const old = c.old === null || c.old === undefined || c.old === '' ? '(空)' : c.old
-      return `备注: ${old} → ${c.new || '(空)'}`
-    }
-    return `${label}: ${logNum(c.old)} → ${logNum(c.new)}`
-  }).join('；')
+  return logChangeItems(changes).map((c) => `${c.label}: ${c.old} → ${c.new}`).join('；')
+}
+
+/**
+ * 调整前/后实发对比：delta = 调整后 - 调整前（两位小数），dir 供涨跌着色。
+ * 旧日志没有 row_before 时 before 为 null（仅展示调整后实发）。
+ */
+export function logNetCompare(rowBefore, rowAfter) {
+  const parse = (v) => {
+    if (v === null || v === undefined || v === '') return null
+    const n = Number(v)
+    return Number.isFinite(n) ? n : null
+  }
+  const before = parse(rowBefore && rowBefore.net)
+  const after = parse(rowAfter && rowAfter.net)
+  let delta = null
+  let dir = ''
+  if (before !== null && after !== null) {
+    delta = Math.round((after - before) * 100) / 100
+    dir = delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat'
+  }
+  return { before, after, delta, dir }
 }
 
 /** 日志时间：'2026-10-06 16:34:44' → '2026-10-06 16:34' */

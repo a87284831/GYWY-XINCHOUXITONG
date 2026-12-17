@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   summaryTotals, computeAdjustChanges, payTotalRow, payDeptOptions, filterPayRows, calcProjectFilterValue,
   isZeroPayRow, groupNotices, buildCalcNotice, archiveBlockerText, formatLogChanges, formatLogTime,
+  logChangeItems, logNetCompare,
   adjustDisabledReason, lockedRecalcConfirmText,
   subsidyTotal, deductTotal, subsidyDeductionNet, subsidyDeductionBreakdown,
 } from './payrollLogic'
@@ -329,6 +330,41 @@ describe('formatLogTime（微调日志时间展示）', () => {
   it('空值安全返回空串', () => {
     expect(formatLogTime('')).toBe('')
     expect(formatLogTime(null)).toBe('')
+  })
+})
+
+describe('logChangeItems（微调日志标签式变更项）', () => {
+  it('数字字段：中文名 + 去尾零字符串', () => {
+    expect(logChangeItems([{ field: 'reward', old: 0, new: 100 }]))
+      .toEqual([{ label: '月度奖励', old: '0', new: '100' }])
+  })
+  it('备注字段按文本处理，空值显示 (空)', () => {
+    expect(logChangeItems([{ field: 'remark', old: '', new: '已沟通' }]))
+      .toEqual([{ label: '备注', old: '(空)', new: '已沟通' }])
+  })
+  it('空变化返回空数组', () => {
+    expect(logChangeItems([])).toEqual([])
+    expect(logChangeItems(null)).toEqual([])
+  })
+})
+
+describe('logNetCompare（调整前/后实发对比）', () => {
+  it('有调整前快照：给出差额与方向', () => {
+    expect(logNetCompare({ net: 2886.18 }, { net: 2896.18 }))
+      .toEqual({ before: 2886.18, after: 2896.18, delta: 10, dir: 'up' })
+    expect(logNetCompare({ net: 3000 }, { net: 2900 }).dir).toBe('down')
+    expect(logNetCompare({ net: 3000 }, { net: 3000 }).dir).toBe('flat')
+  })
+  it('旧日志无 row_before：before 为 null、无差额', () => {
+    expect(logNetCompare(null, { net: 3000 })).toEqual({ before: null, after: 3000, delta: null, dir: '' })
+  })
+  it('快照缺失/非数值安全处理', () => {
+    expect(logNetCompare({}, {})).toEqual({ before: null, after: null, delta: null, dir: '' })
+    expect(logNetCompare({ net: 'abc' }, { net: '500' }).before).toBeNull()
+  })
+  it('差额按分四舍五入', () => {
+    const r = logNetCompare({ net: 0.1 }, { net: 0.3 })
+    expect(r.delta).toBe(0.2)
   })
 })
 

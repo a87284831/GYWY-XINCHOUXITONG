@@ -351,6 +351,13 @@ class PayrollWriteController extends ApiController
         }
         if ($record->archived) return response()->json(['ok' => false, 'error' => '已归档，不能微调'], 400);
         $row = $this->jsonValue($record->row_data) ?: [];
+        // 微调前关键合计快照：与 row_after 同结构，供日志展示「调整前实发 → 调整后实发」
+        $rowBeforeSnap = [
+            'gross' => isset($row['gross']) ? round((float) $row['gross'], 2) : null,
+            'net' => isset($row['net']) ? round((float) $row['net'], 2) : null,
+            'actual_tax' => isset($row['actual_tax']) ? round((float) $row['actual_tax'], 2) : null,
+            'soc_total' => isset($row['soc_total']) ? round((float) $row['soc_total'], 2) : null,
+        ];
         $userGaveTax = array_key_exists('actual_tax', $changes);
         // 季度绩效法季末月：命中 perf_quarter 时，出勤/系数微调必须按季度公式重算季度额，
         // 不允许退回"单月 基数×出勤/应出勤×系数"公式回写（否则会把季度额覆盖成单月额）。
@@ -439,7 +446,7 @@ class PayrollWriteController extends ApiController
         $operator = (string) ($account->name ?? $account->username ?? 'admin');
         try {
             // 工资行更新与审计日志必须同生共死：日志失败时回滚工资修改，避免"改了钱但无痕"
-            DB::transaction(function () use ($record, $row, $staffId, $changeItems, $request, $account, $operator) {
+            DB::transaction(function () use ($record, $row, $rowBeforeSnap, $staffId, $changeItems, $request, $account, $operator) {
                 DB::table('payroll_results')->where('id', $record->id)->update([
                     'row_data' => json_encode($row, JSON_UNESCAPED_UNICODE), 'updated_at' => now(),
                 ]);
@@ -451,6 +458,7 @@ class PayrollWriteController extends ApiController
                     'project_name' => (string) ($record->project_name ?? ($row['project'] ?? '')),
                     'ym' => $request->string('ym')->toString(),
                     'changes' => json_encode($changeItems, JSON_UNESCAPED_UNICODE),
+                    'row_before' => json_encode($rowBeforeSnap, JSON_UNESCAPED_UNICODE),
                     'row_after' => json_encode([
                         'gross' => isset($row['gross']) ? round((float) $row['gross'], 2) : null,
                         'net' => isset($row['net']) ? round((float) $row['net'], 2) : null,

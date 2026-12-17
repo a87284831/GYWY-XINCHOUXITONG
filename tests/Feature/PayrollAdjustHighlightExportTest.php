@@ -92,6 +92,7 @@ class PayrollAdjustHighlightExportTest extends TestCase
         $this->assertStringContainsString('张三', $text);
         $this->assertStringContainsString('加餐补', $text);
         $this->assertStringContainsString('4200', $text, '应含调整后实发快照');
+        $this->assertStringContainsString('2026-09-15 18:30:00', $text, 'UTC 存储时间应导出为北京时间（UTC+8）');
 
         @unlink($tmp);
     }

@@ -336,7 +336,7 @@ class PayrollController extends ApiController
         return response()->json(['ok' => true, 'logs' => $logs]);
     }
 
-    /** 微调日志行输出：JSON 列解码为数组 */
+    /** 微调日志行输出：JSON 列解码为数组；时间统一转北京时间（库内按 UTC 存储） */
     private function formatAdjustLog(object $l): array
     {
         return [
@@ -346,12 +346,27 @@ class PayrollController extends ApiController
             'project' => (string) $l->project_name,
             'ym' => (string) $l->ym,
             'changes' => json_decode((string) ($l->changes ?? '[]'), true) ?: [],
+            'row_before' => json_decode((string) ($l->row_before ?? '{}'), true) ?: [],
             'row_after' => json_decode((string) ($l->row_after ?? '{}'), true) ?: [],
             'reason' => (string) ($l->reason ?? ''),
             'operator' => (string) $l->operator,
             'operator_role' => (string) $l->operator_role,
-            'created_at' => (string) $l->created_at,
+            'created_at' => $this->localTime($l->created_at ?? null),
         ];
+    }
+
+    /** UTC 存储时间 → Asia/Shanghai 展示时间（'Y-m-d H:i:s'） */
+    private function localTime(?string $ts): string
+    {
+        if ($ts === null || trim($ts) === '') {
+            return '';
+        }
+        try {
+            return \Carbon\Carbon::parse($ts, config('app.timezone') ?: 'UTC')
+                ->setTimezone('Asia/Shanghai')->format('Y-m-d H:i:s');
+        } catch (\Throwable $e) {
+            return $ts;
+        }
     }
 
     /** 微调字段中文标签（导出用，与前端 FIELD_CN 保持一致） */
@@ -417,7 +432,7 @@ class PayrollController extends ApiController
             foreach ($logs as $l) {
                 $rowAfter = json_decode((string) ($l->row_after ?? '{}'), true) ?: [];
                 $sheet->fromArray([
-                    (string) $l->created_at,
+                    $this->localTime($l->created_at ?? null),
                     (string) $l->operator,
                     (string) $l->operator_role,
                     (string) $l->project_name,
