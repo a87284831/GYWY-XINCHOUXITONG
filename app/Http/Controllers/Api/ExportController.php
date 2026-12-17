@@ -93,7 +93,7 @@ class ExportController extends ApiController
         return $this->singleSheetResponse($request, $rows, $label . ' ' . $ym . '工资表', $ym, $label . '_' . $ym . '工资表.xlsx');
     }
 
-    public function summary(Request $request)
+    public function summary(Request $request, bool $digest = false)
     {
         $account = $this->requireAccount($request);
         if ($account instanceof JsonResponse) return $account;
@@ -507,8 +507,8 @@ class ExportController extends ApiController
                 'total' => $totalRow, 'count' => $count, 'gross' => $grossSum];
             $detailSheetsForCheck[] = ['title' => $detail->getTitle(), 'total' => $totalRow, 'gross' => $grossSum];
         }
-        // ===== 管理人员 Sheet（所有项目管理人员明细） =====
-        if ($allMgrs->isNotEmpty()) {
+        // ===== 管理人员 Sheet（所有项目管理人员明细；汇总导出不生成，仅保留上方管理人员汇总） =====
+        if (!$digest && $allMgrs->isNotEmpty()) {
             $mgrSheet = $book->createSheet();
             $mgrSheet->setTitle('管理人员');
             $ordered = collect(\App\Services\PayrollCalculator::orderRows($allMgrs->values()->all()))->values();
@@ -541,8 +541,8 @@ class ExportController extends ApiController
                 'total' => $totalRow, 'count' => $count, 'gross' => $grossSum];
             $detailSheetsForCheck[] = ['title' => $caseSheet->getTitle(), 'total' => $totalRow, 'gross' => $grossSum];
         }
-        // ===== 总部人员 Sheet（物业总部所有人员明细，仅总部导出时生成） =====
-        if ($allHq->isNotEmpty()) {
+        // ===== 总部人员 Sheet（物业总部所有人员明细，仅总部导出时生成；汇总导出不生成，仅保留上方总部人员汇总） =====
+        if (!$digest && $allHq->isNotEmpty()) {
             $hqSheet = $book->createSheet();
             $hqSheet->setTitle('总部人员');
             $ordered = collect(\App\Services\PayrollCalculator::orderRows($allHq->values()->all()))->values();
@@ -573,20 +573,53 @@ class ExportController extends ApiController
                 'mgrDetail' => $mgrDetailInfo ?? null,
                 'caseDetail' => $caseDetailInfo ?? null,
                 'hqDetail' => $hqDetailInfo ?? null,
+                // 汇总导出（$digest）：没有管理人员/总部人员明细页，改为引用对应汇总页
+                'mgrSummary' => $digest ? ($mgrSummaryInfo ?? null) : null,
+                'hqSummary' => $digest ? ($hqSummaryInfo ?? null) : null,
             ]);
-            if (isset($mgrSummarySheet, $mgrSummaryInfo, $mgrDetailInfo)) {
-                $this->applyRollupFormulas($mgrSummarySheet, $mgrSummaryInfo, $mgrDetailInfo);
+            if (isset($mgrSummarySheet, $mgrSummaryInfo)) {
+                if (isset($mgrDetailInfo)) {
+                    $this->applyRollupFormulas($mgrSummarySheet, $mgrSummaryInfo, $mgrDetailInfo);
+                } elseif ($digest) {
+                    $this->applySummarySelfTotals($mgrSummarySheet, $mgrSummaryInfo);
+                }
             }
             if (isset($caseSummarySheet, $caseSummaryInfo, $caseDetailInfo)) {
                 $this->applyRollupFormulas($caseSummarySheet, $caseSummaryInfo, $caseDetailInfo);
             }
-            if (isset($hqSummarySheet, $hqSummaryInfo, $hqDetailInfo)) {
-                $this->applyRollupFormulas($hqSummarySheet, $hqSummaryInfo, $hqDetailInfo);
+            if (isset($hqSummarySheet, $hqSummaryInfo)) {
+                if (isset($hqDetailInfo)) {
+                    $this->applyRollupFormulas($hqSummarySheet, $hqSummaryInfo, $hqDetailInfo);
+                } elseif ($digest) {
+                    $this->applySummarySelfTotals($hqSummarySheet, $hqSummaryInfo);
+                }
             }
-            $this->fillNotesSheet($book, $ym, $detailSheetsForCheck, $grandTotalRow, $gGross);
+            // 汇总导出的全表校验：明细页合计 + 管理人员/总部人员汇总合计 = 汇总页总计
+            $extraGross = [];
+            if ($digest) {
+                if (isset($mgrSummaryInfo)) {
+                    $extraGross[] = ['title' => '管理人员汇总', 'cell' => 'C' . $mgrSummaryInfo['total'],
+                        'gross' => round($allMgrs->sum(fn ($x) => (float) ($x['gross'] ?? 0)), 2)];
+                }
+                if (isset($hqSummaryInfo)) {
+                    $extraGross[] = ['title' => '总部人员汇总', 'cell' => 'C' . $hqSummaryInfo['total'],
+                        'gross' => round($allHq->sum(fn ($x) => (float) ($x['gross'] ?? 0)), 2)];
+                }
+            }
+            $this->fillNotesSheet($book, $ym, $detailSheetsForCheck, $grandTotalRow, $gGross, $extraGross);
         }
         $book->setActiveSheetIndex(0);
-        return $this->xlsx($book, '工资全量数据包_' . $ym . '.xlsx', $formula);
+        $filename = ($digest ? '工资汇总导出_' : '工资全量数据包_') . $ym . '.xlsx';
+        return $this->xlsx($book, $filename, $formula);
+    }
+
+    /**
+     * 汇总导出：以工资全量数据包为蓝本，去掉「管理人员」「总部人员」两张逐人明细表，
+     * 仅保留其汇总表（管理人员汇总 / 总部人员汇总）；其余 Sheet、公式模式与校验不变。
+     */
+    public function summaryDigest(Request $request)
+    {
+        return $this->summary($request, true);
     }
 
     /** 汇总展示按行类型拆分：基层 / 管理 / 案场 / 总部（总部不进项目汇总）。 */
@@ -1778,6 +1811,11 @@ class ExportController extends ApiController
         $mgrRef = $mgr ? $this->sheetRef($mgr['title']) : null;
         $mgrRange = $mgr ? "B3:B{$mgr['last']}" : null;
         $mgrGrossRange = $mgr ? "{$grossCol}3:{$grossCol}{$mgr['last']}" : null;
+        // 汇总导出：无管理人员/总部人员明细页，改写为引用各自汇总页
+        $mgrSum = $ctx['mgrSummary'] ?? null;
+        $mgrSumRef = $mgrSum ? $this->sheetRef('管理人员汇总') : null;
+        $hqSum = $ctx['hqSummary'] ?? null;
+        $hqSumRef = $hqSum ? $this->sheetRef('总部人员汇总') : null;
 
         foreach ($ctx['projRows'] as $p => $r) {
             $d = $ctx['projectDetails'][$p] ?? null;
@@ -1792,6 +1830,9 @@ class ExportController extends ApiController
             if ($mgr) {
                 $this->putFormulaFromCell($sheet, "D{$r}", "=COUNTIF({$mgrRef}!{$mgrRange},A{$r})");
                 $this->putFormulaFromCell($sheet, "E{$r}", "=ROUND(SUMIF({$mgrRef}!{$mgrRange},A{$r},{$mgrRef}!{$mgrGrossRange}),2)");
+            } elseif ($mgrSum) {
+                $this->putFormulaFromCell($sheet, "D{$r}", "=SUMIF({$mgrSumRef}!A{$mgrSum['first']}:A{$mgrSum['last']},A{$r},{$mgrSumRef}!B{$mgrSum['first']}:B{$mgrSum['last']})");
+                $this->putFormulaFromCell($sheet, "E{$r}", "=ROUND(SUMIF({$mgrSumRef}!A{$mgrSum['first']}:A{$mgrSum['last']},A{$r},{$mgrSumRef}!C{$mgrSum['first']}:C{$mgrSum['last']}),2)");
             } else {
                 $this->putFormulaFromCell($sheet, "D{$r}", '=0');
                 $this->putFormulaFromCell($sheet, "E{$r}", '=0');
@@ -1817,6 +1858,9 @@ class ExportController extends ApiController
             if ($mgr) {
                 $this->putFormulaFromCell($sheet, "F{$mr}", "=COUNTA({$mgrRef}!{$nameCol}3:{$nameCol}{$mgr['last']})");
                 $this->putFormulaFromCell($sheet, "G{$mr}", "={$mgrRef}!{$grossCol}{$mgr['total']}");
+            } elseif ($mgrSum) {
+                $this->putFormulaFromCell($sheet, "F{$mr}", "={$mgrSumRef}!B{$mgrSum['total']}");
+                $this->putFormulaFromCell($sheet, "G{$mr}", "={$mgrSumRef}!C{$mgrSum['total']}");
             }
             $this->putFormulaFromCell($sheet, "I{$mr}", "=IF(H{$mr}>0,G{$mr}/H{$mr},\"\")");
             $this->putFormulaFromCell($sheet, "L{$mr}", "=IF(K{$mr}>0,G{$mr}-K{$mr},\"\")");
@@ -1825,12 +1869,19 @@ class ExportController extends ApiController
 
         // 案场人员 / 物业总部合计行
         foreach ([['row' => $ctx['caseTotal'], 'detail' => $ctx['caseDetail'] ?? null],
-                  ['row' => $ctx['hqTotal'], 'detail' => $ctx['hqDetail'] ?? null]] as $item) {
-            if (!$item['row'] || !$item['detail']) continue;
+                  ['row' => $ctx['hqTotal'] ?? null, 'detail' => $ctx['hqDetail'] ?? null]] as $item) {
+            if (!$item['row']) continue;
             $rr = $item['row'];
-            $ref = $this->sheetRef($item['detail']['title']);
-            $this->putFormulaFromCell($sheet, "F{$rr}", "=COUNTA({$ref}!{$nameCol}3:{$nameCol}{$item['detail']['last']})");
-            $this->putFormulaFromCell($sheet, "G{$rr}", "={$ref}!{$grossCol}{$item['detail']['total']}");
+            if ($item['detail']) {
+                $ref = $this->sheetRef($item['detail']['title']);
+                $this->putFormulaFromCell($sheet, "F{$rr}", "=COUNTA({$ref}!{$nameCol}3:{$nameCol}{$item['detail']['last']})");
+                $this->putFormulaFromCell($sheet, "G{$rr}", "={$ref}!{$grossCol}{$item['detail']['total']}");
+            } elseif ($hqSum && $item['row'] === ($ctx['hqTotal'] ?? null)) {
+                $this->putFormulaFromCell($sheet, "F{$rr}", "={$hqSumRef}!B{$hqSum['total']}");
+                $this->putFormulaFromCell($sheet, "G{$rr}", "={$hqSumRef}!C{$hqSum['total']}");
+            } else {
+                continue;
+            }
             $this->putFormulaFromCell($sheet, "I{$rr}", "=IF(H{$rr}>0,G{$rr}/H{$rr},\"\")");
             $this->putFormulaFromCell($sheet, "L{$rr}", "=IF(K{$rr}>0,G{$rr}-K{$rr},\"\")");
             $this->putFormulaFromCell($sheet, "M{$rr}", "=IF(K{$rr}>0,L{$rr}/K{$rr},\"\")");
@@ -1885,8 +1936,26 @@ class ExportController extends ApiController
         $this->putFormulaFromCell($sheet, "H{$t}", "={$ref}!{$col['个税补差']}{$detail['total']}");
     }
 
+    /**
+     * 汇总导出：管理人员汇总 / 总部人员汇总没有对应明细页时，
+     * 项目行保留系统值，合计行改为对上述项目行求和（B~H 列）。
+     */
+    private function applySummarySelfTotals($sheet, array $range): void
+    {
+        $t = $range['total'];
+        $first = $range['first'];
+        $last = $range['last'];
+        if ($last < $first) return;
+        foreach (['B', 'C', 'D', 'E', 'F', 'G', 'H'] as $letter) {
+            $formula = $letter === 'B'
+                ? "=SUM(B{$first}:B{$last})"
+                : "=ROUND(SUM({$letter}{$first}:{$letter}{$last}),2)";
+            $this->putFormulaFromCell($sheet, "{$letter}{$t}", $formula);
+        }
+    }
+
     /** 说明页（仅公式版，最后一张）：公式列/快照列/校验区用法 + 全表校验 */
-    private function fillNotesSheet(Spreadsheet $book, string $ym, array $details, ?int $summaryGrandRow, ?float $summaryGross): void
+    private function fillNotesSheet(Spreadsheet $book, string $ym, array $details, ?int $summaryGrandRow, ?float $summaryGross, array $extraGrossRefs = []): void
     {
         [, $col] = $this->formulaLayout();
         $sheet = $book->createSheet();
@@ -1937,10 +2006,16 @@ class ExportController extends ApiController
             $r++;
         }
 
-        if ($summaryGrandRow !== null && $details) {
+        if ($summaryGrandRow !== null && ($details || $extraGrossRefs)) {
             $refs = [];
+            $extraCached = 0.0;
             foreach ($details as $d) {
                 $refs[] = $this->sheetRef($d['title']) . '!' . $col['应发工资合计'] . $d['total'];
+            }
+            // 汇总导出：没有管理人员/总部人员明细页，全表校验并入各自汇总页合计
+            foreach ($extraGrossRefs as $eg) {
+                $refs[] = $this->sheetRef($eg['title']) . '!' . $eg['cell'];
+                $extraCached += (float) ($eg['gross'] ?? 0);
             }
             $r++;
             $sheet->setCellValue("A{$r}", '五、全表校验（明细页合计之和 vs 汇总页总计）');
@@ -1962,8 +2037,9 @@ class ExportController extends ApiController
             $sumRow = $r;
             $sheet->setCellValue("A{$sumRow}", '明细页应发合计之和');
             $this->putFormula($sheet, "B{$sumRow}", '=ROUND(SUM(' . implode(',', $refs) . '),2)',
-                round(array_sum(array_column($details, 'gross')), 2));
-            $sheet->setCellValue("C{$sumRow}", '各明细页「应发工资合计」列合计行之和');
+                round(array_sum(array_column($details, 'gross')) + $extraCached, 2));
+            $sheet->setCellValue("C{$sumRow}", '各明细页「应发工资合计」列合计行之和'
+                . ($extraGrossRefs ? '（含管理人员/总部人员汇总合计）' : ''));
             $r++;
 
             $grandRow = $r;

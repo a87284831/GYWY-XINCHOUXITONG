@@ -42,6 +42,22 @@
 
       <div class="exp-item">
         <div class="exp-item-top">
+          <b>汇总导出</b>
+          <span class="tag blue">汇总版</span>
+        </div>
+        <div class="exp-desc">
+          {{ isProjectScope
+            ? '汇总 + 本项目明细（不含管理人员/总部人员明细）。'
+            : '汇总 + 各类汇总 + 各项目明细 + 案场人员明细；管理人员、总部人员只保留汇总表，不含逐人明细。' }}
+        </div>
+        <div class="exp-foot">
+          <span class="hint" :title="`工资汇总导出_${ui.month}.xlsx`">工资汇总导出_{{ ui.month }}.xlsx</span>
+          <button class="btn primary sm" @click="go('summaryDigest')">导出</button>
+        </div>
+      </div>
+
+      <div class="exp-item">
+        <div class="exp-item-top">
           <b>{{ isProjectScope ? '本项目工资表打包' : '全部项目批量导出' }}</b>
           <span class="tag gray">ZIP</span>
         </div>
@@ -234,6 +250,13 @@ const generatedFiles = computed(() => {
       sheets: isProjectScope.value ? ['汇总', '本项目明细', '案场人员'] : ['汇总', '各项目明细', '管理人员', '案场人员', '总部人员'],
     },
     {
+      key: 'summaryDigest', name: `工资汇总导出_${ym}.xlsx`,
+      tag: '汇总版', tagClass: 'blue',
+      sheets: isProjectScope.value
+        ? ['汇总', '本项目明细', '案场人员']
+        : ['汇总', '管理人员汇总', '案场人员汇总', '总部人员汇总', '各项目明细', '案场人员'],
+    },
+    {
       key: 'zip', name: zipFilename.value, tag: 'ZIP', tagClass: 'gray',
       sheets: [],
     },
@@ -301,6 +324,8 @@ function go(mode) {
   }
   if (mode === 'summary') {
     download(`/api/export/summary?ym=${ym}&mode=${exportMode}`, `工资全量数据包_${ym}.xlsx`)
+  } else if (mode === 'summaryDigest') {
+    download(`/api/export/summary-digest?ym=${ym}&mode=${exportMode}`, `工资汇总导出_${ym}.xlsx`)
   } else if (mode === 'projectsAll') {
     download(`/api/export/projects_all?ym=${ym}&mode=${exportMode}`, zipFilename.value)
   } else if (mode === 'projectTyped') {

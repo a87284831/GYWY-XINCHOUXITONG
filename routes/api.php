@@ -128,6 +128,7 @@ Route::get('/export/hq-staff', [ExportController::class, 'hqStaff']);
 Route::get('/summary/export', [ExportController::class, 'summaryExport']);
 Route::get('/export/project-case', [ExportController::class, 'projectCaseStaff']);
 Route::get('/export/summary', [ExportController::class, 'summary']);
+Route::get('/export/summary-digest', [ExportController::class, 'summaryDigest']);
 Route::get('/payroll/annual', [PayrollYearController::class, 'data']);
 Route::get('/payroll/annual/export', [PayrollYearController::class, 'export']);
 Route::get('/export/projects_all', [ExportController::class, 'projectsAll']);
