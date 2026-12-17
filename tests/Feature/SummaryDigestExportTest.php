@@ -127,9 +127,18 @@ class SummaryDigestExportTest extends TestCase
         $this->assertStringStartsWith("='总部人员汇总'!B", (string) $summary->getCell("F{$rHqTotal}")->getValue());
         $this->assertStringStartsWith("='总部人员汇总'!C", (string) $summary->getCell("G{$rHqTotal}")->getValue());
 
-        // 管理人员汇总 / 总部人员汇总：项目行保留系统值，合计行为 SUM 公式
+        // 管理人员汇总 / 总部人员汇总：五险一金拆分为五个分项列，项目行保留系统值，合计行为 SUM 公式
+        $splitHeaders = ['项目', '人数', '应发工资合计', '养老保险', '医疗保险', '失业保险', '住房公积金', '大病', '本月个税', '已发/福利奖金', '实发工资合计', '调个税差额'];
         $mgrSum = $book->getSheetByName('管理人员汇总');
+        $mgrHead = [];
+        foreach (range('A', 'L') as $c) $mgrHead[] = $mgrSum->getCell("{$c}2")->getValue();
+        $this->assertSame($splitHeaders, $mgrHead, '管理人员汇总应分项列示五险一金，不再有「五险一金合计」');
         $this->assertEquals(8000, (float) $mgrSum->getCell('C3')->getValue(), '项目行应保留系统值');
+        $this->assertEquals(500, (float) $mgrSum->getCell('D3')->getValue(), '养老保险');
+        $this->assertEquals(200, (float) $mgrSum->getCell('E3')->getValue(), '医疗保险');
+        $this->assertEquals(100, (float) $mgrSum->getCell('F3')->getValue(), '失业保险');
+        $this->assertEquals(400, (float) $mgrSum->getCell('G3')->getValue(), '住房公积金');
+        $this->assertEquals(50, (float) $mgrSum->getCell('H3')->getValue(), '大病');
         $mgrTotalRow = null;
         foreach ($mgrSum->toArray(null, true, false, false) as $i => $r) {
             if (trim((string) ($r[0] ?? '')) === '合计') $mgrTotalRow = $i + 1;
@@ -137,13 +146,22 @@ class SummaryDigestExportTest extends TestCase
         $this->assertNotNull($mgrTotalRow);
         $this->assertStringStartsWith('=SUM(', (string) $mgrSum->getCell("B{$mgrTotalRow}")->getValue());
         $this->assertStringStartsWith('=ROUND(SUM(', (string) $mgrSum->getCell("C{$mgrTotalRow}")->getValue());
+        foreach (['D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L'] as $c) {
+            $this->assertStringStartsWith('=ROUND(SUM(', (string) $mgrSum->getCell("{$c}{$mgrTotalRow}")->getValue(), "管理人员汇总合计行 {$c} 应为 SUM 公式");
+        }
 
         $hqSum = $book->getSheetByName('总部人员汇总');
+        $hqHead = [];
+        foreach (range('A', 'L') as $c) $hqHead[] = $hqSum->getCell("{$c}2")->getValue();
+        $this->assertSame($splitHeaders, $hqHead, '总部人员汇总应分项列示五险一金，不再有「五险一金合计」');
+        $this->assertEquals(500, (float) $hqSum->getCell('D3')->getValue(), '总部医保/养老等分项');
+        $this->assertEquals(400, (float) $hqSum->getCell('G3')->getValue(), '总部住房公积金');
         $hqTotalRow = null;
         foreach ($hqSum->toArray(null, true, false, false) as $i => $r) {
             if (trim((string) ($r[0] ?? '')) === '合计') $hqTotalRow = $i + 1;
         }
         $this->assertStringStartsWith('=ROUND(SUM(', (string) $hqSum->getCell("C{$hqTotalRow}")->getValue());
+        $this->assertStringStartsWith('=ROUND(SUM(', (string) $hqSum->getCell("H{$hqTotalRow}")->getValue());
 
         // 说明页全表校验：合计引用包含明细页 + 管理人员/总部人员汇总合计，差异为 0
         $notes = $book->getSheetByName('说明');

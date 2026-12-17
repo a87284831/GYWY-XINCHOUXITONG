@@ -305,9 +305,15 @@ class PayrollExportFormulaTest extends TestCase
         @unlink($tmp);
         $this->assertStringContainsString('fullCalcOnLoad="1"', (string) $xml);
 
-        // 辅助汇总页：逐项目 SUMIF
+        // 辅助汇总页：逐项目 SUMIF；管理人员汇总五险一金分项列（D-H 分别引用明细养老/医疗/失业/公积金/大病列）
         $mgrSum = $book->getSheetByName('管理人员汇总');
+        $this->assertSame('养老保险', $mgrSum->getCell('D2')->getValue());
+        $this->assertSame('住房公积金', $mgrSum->getCell('G2')->getValue());
+        $this->assertSame('大病', $mgrSum->getCell('H2')->getValue());
         $this->assertStringContainsString("SUMIF('2026-09管理人员工资表'!", (string) $mgrSum->getCell('C3')->getValue());
+        $this->assertStringContainsString("'2026-09管理人员工资表'!AB3:AB3", (string) $mgrSum->getCell('D3')->getValue());
+        $this->assertStringContainsString("'2026-09管理人员工资表'!AE3:AE3", (string) $mgrSum->getCell('G3')->getValue());
+        $this->assertStringContainsString("'2026-09管理人员工资表'!AF3:AF3", (string) $mgrSum->getCell('H3')->getValue());
     }
 
     /** 全部项目 zip：公式版每个文件都是 39 列且带公式 */
