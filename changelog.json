@@ -1,5 +1,16 @@
 [
   {
+    "version": "v2026.12.17.4",
+    "date": "2026-12-17",
+    "commit": "180851d",
+    "items": [
+      {
+        "category": "修复",
+        "text": "修复前端发版后浏览器仍加载旧页面/旧脚本的问题：SPA 深链（如 /app/payroll）返回的 index.html 改为禁缓存（no-cache, no-store, must-revalidate），刷新即获取最新前端；如当前页面仍是旧界面，请按 Ctrl+F5 强制刷新一次"
+      }
+    ]
+  },
+  {
     "version": "v2026.12.17.3",
     "date": "2026-12-17",
     "commit": "3b852f4",
