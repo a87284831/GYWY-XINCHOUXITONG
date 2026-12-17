@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  summaryTotals, computeAdjustChanges, payTotalRow, payDeptOptions, filterPayRows,
+  summaryTotals, computeAdjustChanges, payTotalRow, payDeptOptions, filterPayRows, calcProjectFilterValue,
   isZeroPayRow, groupNotices, buildCalcNotice, archiveBlockerText, formatLogChanges, formatLogTime,
   adjustDisabledReason, lockedRecalcConfirmText,
   subsidyTotal, deductTotal, subsidyDeductionNet, subsidyDeductionBreakdown,
@@ -370,5 +370,20 @@ describe('lockedRecalcConfirmText（重算遇锁定行 409 的二次确认文案
   })
   it('无名单时仅返回错误文案', () => {
     expect(lockedRecalcConfirmText({ error, locked: [] })).toBe(error)
+  })
+})
+
+describe('calcProjectFilterValue（上方核算项目 → 下方项目筛选联动）', () => {
+  const valid = ['甲项目', '乙项目', '物业总部']
+  it('只勾选一个项目时，下方筛选跟随该项目', () => {
+    expect(calcProjectFilterValue(['甲项目'], valid)).toBe('甲项目')
+  })
+  it('勾选多个项目或清空时，回到全部项目', () => {
+    expect(calcProjectFilterValue(['甲项目', '乙项目'], valid)).toBe('')
+    expect(calcProjectFilterValue([], valid)).toBe('')
+  })
+  it('忽略不在可选列表中的项目', () => {
+    expect(calcProjectFilterValue(['甲项目', '不存在项目'], valid)).toBe('甲项目')
+    expect(calcProjectFilterValue(['不存在项目'], valid)).toBe('')
   })
 })

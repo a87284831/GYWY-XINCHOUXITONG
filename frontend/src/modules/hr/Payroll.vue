@@ -669,7 +669,7 @@ import { money } from '@/utils/format'
 import { toast } from '@/utils/toast'
 import { initStickyCols } from '@/utils/dom'
 import { vDisableWheel } from '@/directives/disableWheel'
-import { ADJUST_GROUPS, FIELD_CN, computeAdjustChanges, payTotalRow, payDeptOptions, filterPayRows, isQuarterEndMonth, coefEntryLabel, isZeroPayRow, buildCalcNotice, archiveBlockerText, formatLogChanges, formatLogTime, adjustDisabledReason, lockedRecalcConfirmText, SUBSIDY_FIELDS, DEDUCT_FIELDS, subsidyDeductionNet, subsidyDeductionBreakdown } from './payrollLogic'
+import { ADJUST_GROUPS, FIELD_CN, computeAdjustChanges, payTotalRow, payDeptOptions, filterPayRows, calcProjectFilterValue, isQuarterEndMonth, coefEntryLabel, isZeroPayRow, buildCalcNotice, archiveBlockerText, formatLogChanges, formatLogTime, adjustDisabledReason, lockedRecalcConfirmText, SUBSIDY_FIELDS, DEDUCT_FIELDS, subsidyDeductionNet, subsidyDeductionBreakdown } from './payrollLogic'
 import ResultNotice from './ResultNotice.vue'
 import PayrollRowDetail from './PayrollRowDetail.vue'
 import Icon from '@/components/Icon.vue'
@@ -741,6 +741,8 @@ const empMeta = ref({})
 const empErr = ref('')
 const empArchived = ref(false)
 const payProjFilter = ref('')
+// 用户是否手工调整过下方「项目筛选」：手工调整后不再被上方核算项目勾选自动覆盖
+const payProjFilterManual = ref(false)
 const payDeptFilter = ref('')
 const paySel = ref('')
 const typeRows = reactive({ mgr: [], case: [], hq: [] })
@@ -938,6 +940,7 @@ async function loadPayroll() {
     empRows.value = data.rows || []
     empArchived.value = !!data.archived
     empMeta.value = data
+    if (!payProjFilterManual.value) syncPayProjFilterFromCalc()
   } catch (e) { empErr.value = e.message }
 }
 
@@ -1018,6 +1021,11 @@ function reloadActive() {
 }
 
 watch(() => ui.month, reloadActive)
+// 上方「核算项目」勾选变化时，下方「项目筛选」默认跟随（单选=该项目，多选/清空=全部项目）
+watch(calcProjects, () => {
+  payProjFilterManual.value = false
+  syncPayProjFilterFromCalc()
+}, { deep: true })
 // 前四列吸附（复刻 initStickyCols）：数据/筛选/tab/视图变化后重新测量
 watch([empFiltered, payTab, fullView], () => nextTick(() => {
   if (fullView.value) initStickyCols(payTable.value, 4)
@@ -1045,6 +1053,9 @@ async function doCalc() {
       count: r.count, skipped: r.skipped, missing: r.missing, warnings: r.warnings,
     })
     calcMsg.value = ''
+    // 核算完成后强制对齐：上方只选一个项目时，下方筛选直接显示该项目
+    payProjFilterManual.value = false
+    syncPayProjFilterFromCalc()
     loadPayroll()
   } catch (e) {
     calcNotice.value = null
@@ -1208,7 +1219,17 @@ function onCardClick(e) {
   else setArchiveType(payTab.value, locked)
 }
 
+function syncPayProjFilterFromCalc() {
+  const next = calcProjectFilterValue(calcProjects.value, auth.projects)
+  if (payProjFilter.value === next) return
+  payProjFilter.value = next
+  if (!payDepts.value.includes(payDeptFilter.value)) payDeptFilter.value = ''
+  paySel.value = ''
+}
+
 function onPayProjChange() {
+  // 用户手工改下方筛选：本次会话不再被上方勾选自动覆盖，直到上方选择再次变化或重新核算
+  payProjFilterManual.value = true
   if (!payDepts.value.includes(payDeptFilter.value)) payDeptFilter.value = ''
   paySel.value = ''
 }

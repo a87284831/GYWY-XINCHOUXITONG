@@ -147,6 +147,15 @@ export function filterPayRows(rows, project, dept) {
   return rows.filter((r) => (!project || r.project === project) && (!dept || (r.department || '') === dept))
 }
 
+/**
+ * 上方「核算项目」勾选 → 下方「项目筛选」默认联动：
+ * 只勾选 1 个有效项目时筛选跟随该项目；勾选多个或未勾选时回到「全部项目」('')。
+ */
+export function calcProjectFilterValue(calcProjects, validProjects) {
+  const sel = (calcProjects || []).filter((p) => (validProjects || []).includes(p))
+  return sel.length === 1 ? sel[0] : ''
+}
+
 // ---------------- 季度绩效 ----------------
 
 const QUARTER_END_MONTHS = [4, 7, 10, 1]
