@@ -13,7 +13,7 @@ use Tests\TestCase;
  *  - 每次微调成功写一条 payroll_adjust_logs（字段旧值→新值、原因、操作人、关键合计快照）
  *  - 同一人员多次微调不同字段 → 多条日志，后一条 old 等于前一条 new（追加而非覆盖）
  *  - /api/payroll 列表按当月行人员口径附带 logs；弹窗单人历史接口按 staff_id 查询
- *  - 项目账号：微调 403（既有规则），但日志只读可见（工资页只读视图可审计）
+ *  - 项目账号：已核算未归档可查看本项目工资、可微调本项目员工工资行并留日志；归档后不可微调
  */
 class PayrollAdjustLogTest extends TestCase
 {
@@ -165,26 +165,87 @@ class PayrollAdjustLogTest extends TestCase
         $this->assertSame('第一条', $items[1]['reason']);
     }
 
-    public function test_project_account_cannot_adjust_but_can_read_logs(): void
+    /** 创建项目账号 token（role=project, project_name=self::PROJ） */
+    private function makeProjectToken(string $salt = 'p'): string
     {
-        $this->adjust(['reward' => 100], '管理员调的')->assertOk();
-
         $pid = DB::table('payroll_accounts')->insertGetId([
-            'legacy_id' => 9002, 'username' => 'proj_user', 'name' => '项目账号',
+            'legacy_id' => 9002, 'username' => 'proj_user_' . $salt, 'name' => '项目账号',
             'role' => 'project', 'project_name' => self::PROJ, 'password_hash' => 'x',
             'created_at' => now(), 'updated_at' => now(),
         ]);
-        $pToken = str_repeat('p', 64);
+        $pToken = str_repeat($salt, 64);
         Cache::put('payroll_api_token:' . $pToken, $pid, now()->addHours(8));
+        return $pToken;
+    }
 
-        // 微调被拒
-        $this->adjust(['reward' => 999], '项目账号想调', $pToken)->assertStatus(403);
-        // 总部核定（归档）完成后，项目账号才可只读查看本项目工资及微调日志
-        DB::table('payroll_results')->where('year_month', self::YM)->where('staff_legacy_id', 2)
-            ->update(['archived' => true]);
+    public function test_project_account_can_view_adjust_own_unarchived_and_read_logs(): void
+    {
+        $this->adjust(['reward' => 100], '管理员调的')->assertOk();
+        $pToken = $this->makeProjectToken();
+
+        // 未归档但已核算：项目账号可查看本项目工资
+        $view = $this->getJson('/api/payroll?ym=' . self::YM, ['X-Token' => $pToken]);
+        $view->assertOk();
+        $this->assertFalse((bool) $view->json('archived'), '未归档时 archived 应为 false');
+        $this->assertCount(1, $view->json('rows'));
+
+        // 未归档状态下项目账号可微调本项目员工工资行，并写入审计日志
+        $this->adjust(['reward' => 999], '项目账号微调', $pToken)->assertOk();
+        $log = DB::table('payroll_adjust_logs')->where('reason', '项目账号微调')->first();
+        $this->assertNotNull($log, '项目账号微调应写入审计日志');
+        $this->assertSame('项目账号', $log->operator);
+        $this->assertSame('project', $log->operator_role);
+
+        // 单人历史与列表日志在未归档已核算月份可见
         $resp = $this->getJson('/api/payroll/adjust-logs?staff_id=2', ['X-Token' => $pToken]);
         $resp->assertOk();
         $this->assertNotEmpty($resp->json('logs'));
+
+        // 归档后项目账号不可再微调
+        DB::table('payroll_results')->where('year_month', self::YM)->where('staff_legacy_id', 2)
+            ->update(['archived' => true]);
+        $this->adjust(['reward' => 1000], '归档后再调', $pToken)->assertStatus(400);
+        $viewArchived = $this->getJson('/api/payroll?ym=' . self::YM, ['X-Token' => $pToken]);
+        $viewArchived->assertOk();
+        $this->assertTrue((bool) $viewArchived->json('archived'), '本项目员工行全部归档后 archived 应为 true');
+    }
+
+    public function test_project_account_cannot_view_or_adjust_uncalculated_or_out_of_scope_rows(): void
+    {
+        $pToken = $this->makeProjectToken('x');
+
+        // 未核算月份（无核算行）：403
+        $this->getJson('/api/payroll?ym=2026-08', ['X-Token' => $pToken])
+            ->assertStatus(403);
+        $this->postJson('/api/payroll/adjust', [
+            'ym' => '2026-08', 'staff_id' => 2, 'fields' => ['reward' => 1], 'reason' => '未核算',
+        ], ['X-Token' => $pToken])->assertStatus(403);
+
+        // 其他项目的员工行、本项目的管理行：均不可微调（403）
+        $rowData = (string) DB::table('payroll_results')
+            ->where('year_month', self::YM)->where('staff_legacy_id', 2)->value('row_data');
+        DB::table('payroll_results')->insert([
+            'year_month' => self::YM, 'project_name' => '其他项目', 'staff_legacy_id' => 91,
+            'row_data' => $rowData, 'archived' => false,
+            'is_manager_row' => false, 'is_case_row' => false, 'is_hq_row' => false,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('payroll_results')->insert([
+            'year_month' => self::YM, 'project_name' => self::PROJ, 'staff_legacy_id' => 92,
+            'row_data' => $rowData, 'archived' => false,
+            'is_manager_row' => true, 'is_case_row' => false, 'is_hq_row' => false,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $this->postJson('/api/payroll/adjust', [
+            'ym' => self::YM, 'staff_id' => 91, 'fields' => ['reward' => 1], 'reason' => '他项目',
+        ], ['X-Token' => $pToken])->assertStatus(403);
+        $this->postJson('/api/payroll/adjust', [
+            'ym' => self::YM, 'staff_id' => 92, 'fields' => ['reward' => 1], 'reason' => '管理行',
+        ], ['X-Token' => $pToken])->assertStatus(403);
+        // 项目账号查看列表只含本项目员工行（不含管理行与他项目行）
+        $view = $this->getJson('/api/payroll?ym=' . self::YM, ['X-Token' => $pToken]);
+        $view->assertOk();
+        $this->assertCount(1, $view->json('rows'));
     }
 
     public function test_reason_optional_defaults_to_empty_string(): void

@@ -339,9 +339,13 @@ describe('adjustDisabledReason（微调按钮禁用原因，问题5）', () => {
   it('已锁定：任何角色均返回锁定提示', () => {
     expect(adjustDisabledReason(true, true)).toContain('锁定')
     expect(adjustDisabledReason(true, false)).toContain('锁定')
+    expect(adjustDisabledReason(true, false, true)).toContain('锁定')
   })
-  it('非管理员（项目账号）未锁定：返回权限提示', () => {
-    expect(adjustDisabledReason(false, false)).toContain('权限')
+  it('项目账号未锁定：可微调本项目工资，返回 null', () => {
+    expect(adjustDisabledReason(false, false, true)).toBeNull()
+  })
+  it('非管理员且非项目账号：返回权限提示', () => {
+    expect(adjustDisabledReason(false, false, false)).toContain('权限')
   })
 })
 

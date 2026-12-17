@@ -254,17 +254,16 @@ class PayrollController extends ApiController
             $query->where('is_manager_row', false)->where('is_case_row', false)->where('is_hq_row', false);
         }
         if ($this->isProjectScope($account)) {
-            // 项目账号：仅当总部核定(归档)完成后才可查看本项目薪资（员工表看员工行归档；案场表看案场行归档）
-            $archivedQuery = DB::table('payroll_results')->where('year_month', $ym)
-                ->where('project_name', (string) $account->project_name)
-                ->where('archived', true);
+            // 项目账号：本项目该月已核算即可查看（不要求先归档）；是否已归档通过 archived 返回供页面判断
+            $scopeQuery = DB::table('payroll_results')->where('year_month', $ym)
+                ->where('project_name', (string) $account->project_name);
             if ($caseView) {
-                $archivedQuery->where('is_case_row', true);
+                $scopeQuery->where('is_case_row', true)->where('is_hq_row', false);
             } else {
-                $archivedQuery->where('is_manager_row', false)->where('is_case_row', false);
+                $scopeQuery->where('is_manager_row', false)->where('is_case_row', false)->where('is_hq_row', false);
             }
-            if (!$archivedQuery->exists()) {
-                return response()->json(['ok' => false, 'error' => '本月薪资总部尚未核定，核定完成后才能查看'], 403);
+            if (!$scopeQuery->exists()) {
+                return response()->json(['ok' => false, 'error' => '本月薪资尚未核算，核算完成后才能查看'], 403);
             }
             $query->where('project_name', (string) $account->project_name);
         } elseif ($request->filled('project')) {
@@ -295,7 +294,8 @@ class PayrollController extends ApiController
         return response()->json(['ok' => true, 'ym' => $ym, 'rows' => $rows,
             'departments' => $departments,
             // 该月所有项目均已完成归档才视为"已核定锁定"（避免仅部分项目归档时误报已锁定）
-            'archived' => $managerView ? $this->allMgrsArchived($ym) : ($caseView ? $this->allCaseArchived($ym) : ($hqView ? $this->allHqArchived($ym) : $this->allArchived($ym))),
+            // 项目账号按本项目对应视图行是否全部归档判定，便于未归档/已归档状态下按钮准确禁用
+            'archived' => $this->scopeArchived($account, $ym, $managerView, $caseView, $hqView),
             'adjusted_staff_ids' => $adjustedIds,
             'logs' => $logs]);
     }
@@ -325,11 +325,11 @@ class PayrollController extends ApiController
             if (!$own) {
                 return response()->json(['ok' => false, 'error' => '仅可查看本项目人员的微调记录'], 403);
             }
-            // 与工资列表可见性一致：仅返回本项目该人员已归档月份的记录
-            $archivedYms = DB::table('payroll_results')->where('staff_legacy_id', $staffId)
-                ->where('project_name', (string) $account->project_name)->where('archived', true)
+            // 与工资列表可见性一致：可见本项目已核算月份的记录（未归档也可查看本项目人员的微调记录）
+            $visibleYms = DB::table('payroll_results')->where('staff_legacy_id', $staffId)
+                ->where('project_name', (string) $account->project_name)
                 ->pluck('year_month')->all();
-            $query->whereIn('ym', $archivedYms);
+            $query->whereIn('ym', $visibleYms);
         }
         $logs = $query->orderBy('id', 'desc')->limit(100)->get()
             ->map(fn ($l) => $this->formatAdjustLog($l))->values();
@@ -654,6 +654,29 @@ class PayrollController extends ApiController
         }
         return response()->json(['ok' => true, 'ym' => $ym, 'project' => null,
             'calculated' => true, 'archived' => $this->allArchived($ym)]);
+    }
+
+    /**
+     * 列表视图「已归档锁定」状态：项目账号按本项目该视图行判定（便于微调按钮状态），
+     * 总部账号沿用全月全项目口径（原逻辑不变）。
+     */
+    private function scopeArchived(object $account, string $ym, bool $managerView, bool $caseView, bool $hqView): bool
+    {
+        if ($this->isProjectScope($account)) {
+            $q = DB::table('payroll_results')->where('year_month', $ym)
+                ->where('project_name', (string) $account->project_name);
+            if ($caseView) {
+                $q->where('is_case_row', true)->where('is_hq_row', false);
+            } else {
+                $q->where('is_manager_row', false)->where('is_case_row', false)->where('is_hq_row', false);
+            }
+            $rows = $q->get(['archived']);
+            return !$rows->isEmpty() && $rows->every(fn ($r) => (int) $r->archived === 1);
+        }
+        if ($managerView) return $this->allMgrsArchived($ym);
+        if ($caseView) return $this->allCaseArchived($ym);
+        if ($hqView) return $this->allHqArchived($ym);
+        return $this->allArchived($ym);
     }
 
     /** 该月总部人员工资表是否已全部归档锁定 */

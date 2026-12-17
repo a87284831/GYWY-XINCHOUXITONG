@@ -318,10 +318,6 @@ class PayrollWriteController extends ApiController
     {
         $account = $this->requireAccount($request);
         if ($account instanceof JsonResponse) return $account;
-        // 项目账号无薪资核定权限（含微调），仅总部可核定
-        if ($this->isProjectScope($account)) {
-            return response()->json(['ok' => false, 'error' => '仅总部可核定薪资，项目账号无核定权限'], 403);
-        }
         $ym = $request->string('ym')->toString();
         $staffId = (int)$request->input('staff_id');
         $changes = $request->input('fields');
@@ -340,8 +336,19 @@ class PayrollWriteController extends ApiController
                 return response()->json(['ok' => false, 'error' => '应出勤必须为大于0的整数'], 400);
             }
         }
-        $record = DB::table('payroll_results')->where('year_month', $ym)->where('staff_legacy_id', $staffId)->first();
-        if (!$record) return response()->json(['ok' => false, 'error' => '无该月核算数据'], 404);
+        $recordQuery = DB::table('payroll_results')->where('year_month', $ym)->where('staff_legacy_id', $staffId);
+        if ($this->isProjectScope($account)) {
+            // 项目账号：已核算且未归档时，可微调本项目的员工工资行（不含管理/案场/总部行）
+            $recordQuery->where('project_name', (string) $account->project_name)
+                ->where('is_manager_row', false)->where('is_case_row', false)->where('is_hq_row', false);
+        }
+        $record = $recordQuery->first();
+        if (!$record) {
+            if ($this->isProjectScope($account)) {
+                return response()->json(['ok' => false, 'error' => '无权微调：仅可微调本项目的员工工资行'], 403);
+            }
+            return response()->json(['ok' => false, 'error' => '无该月核算数据'], 404);
+        }
         if ($record->archived) return response()->json(['ok' => false, 'error' => '已归档，不能微调'], 400);
         $row = $this->jsonValue($record->row_data) ?: [];
         $userGaveTax = array_key_exists('actual_tax', $changes);

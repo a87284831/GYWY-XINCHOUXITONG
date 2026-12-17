@@ -286,9 +286,9 @@ export function formatLogTime(ts) {
  * 微调按钮禁用原因（问题5）：返回 null 表示可微调，否则返回给用户的明确提示。
  * 已锁定优先于角色判断（锁定状态对任何角色都禁止微调）。
  */
-export function adjustDisabledReason(archived, isAdmin) {
+export function adjustDisabledReason(archived, isAdmin, isProjectScope = false) {
   if (archived) return '工资已核定锁定：如需微调请先由管理员解锁归档'
-  if (!isAdmin) return '项目账号仅有查看权限，薪资微调需总部管理员操作'
+  if (!isAdmin && !isProjectScope) return '无薪资微调权限，需总部管理员或项目账号操作'
   return null
 }
 

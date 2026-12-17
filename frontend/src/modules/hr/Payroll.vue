@@ -71,7 +71,10 @@
           <div v-if="calcMsg" v-html="calcMsg"></div>
           <ResultNotice v-if="calcNotice" :notice="calcNotice" />
         </template>
-        <div v-else class="msg info">项目账号仅可查看/导出本项目已由总部核定完成的薪资数据，薪资核定与归档权限仅总部管理员拥有。</div>
+        <div v-else class="msg info">
+          项目账号可查看本项目已核算薪资，并在未归档前微调员工工资；重算、归档/解锁、删除仅总部管理员可操作，导出仍需总部归档锁定后。
+          <template v-if="empRows.length && !empArchived">当前月份总部尚未归档，数据可能继续调整。</template>
+        </div>
       </div>
       <div class="card">
         <h3>员工核算结果明细
@@ -679,6 +682,7 @@ const auth = useAuthStore()
 const ui = useUiStore()
 
 const isAdmin = computed(() => auth.user && auth.user.role === 'admin')
+const isProjectScope = computed(() => !!(auth.user && auth.user.scope === 'project'))
 const STATUS_TAG = { 正式: 'green', 新聘: 'blue', 转正: 'purple', 试用: 'orange', 离职: 'gray' }
 const PAY_HEADS = ['项目', '部门', '职位', '姓名', '员工状态', '入职日期', '固定月薪', '基本工资', '应出勤', '出勤', '绩效计薪', '系数',
   '基本工资(折算)', '绩效工资', '病假天数', '病假工资', '夜班/话费', '餐补', '其他补贴', '奖励', '补发工资', '福利',
@@ -874,9 +878,9 @@ function isAdjusted(r) {
 }
 
 // 微调禁用原因（问题5）：锁定或项目账号 → 按钮置灰并给出明确提示
-const empAdjustReason = computed(() => adjustDisabledReason(empArchived.value, isAdmin.value))
+const empAdjustReason = computed(() => adjustDisabledReason(empArchived.value, isAdmin.value, isProjectScope.value))
 function typeAdjustReason(tp) {
-  return adjustDisabledReason(typeArchived[tp], isAdmin.value)
+  return adjustDisabledReason(typeArchived[tp], isAdmin.value, isProjectScope.value)
 }
 
 /**
@@ -1248,7 +1252,7 @@ function exportType(tp) {
 function openAdjust(r) {
   // 双保险（问题5）：按钮已置灰，此处防止旧数据/异常入口在锁定或无权限时打开弹窗
   const archived = payTab.value === 'emp' ? empArchived.value : typeArchived[payTab.value]
-  const reason = adjustDisabledReason(!!archived, isAdmin.value)
+  const reason = adjustDisabledReason(!!archived, isAdmin.value, isProjectScope.value)
   if (reason) return toast(reason, false)
   adjRow.value = r
   for (const g of ADJUST_GROUPS) for (const f of g) adjValues[f] = r[f] === null || r[f] === undefined ? '' : String(r[f])
