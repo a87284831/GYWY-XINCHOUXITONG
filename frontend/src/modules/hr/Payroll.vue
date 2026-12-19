@@ -44,9 +44,9 @@
                 </label>
                 <div v-if="!projPanelRows.length" class="pp-empty">没有待核算的项目</div>
                 <div class="pp-foot">
-                  <button class="btn sm" @click="calcProjects = auth.projects.slice()">全选</button>
+                  <button class="btn sm" @click="calcProjects = projChecks.slice()">全选</button>
                   <button class="btn sm" @click="calcProjects = []">清空</button>
-                  <button class="btn sm" @click="selectPendingProjects">仅勾选待核算</button>
+                  <button class="btn sm" @click="selectPendingProjects">仅勾选已上传未核算</button>
                 </div>
                 <div class="pp-legend">
                   <span class="pstat ok">已核算</span><span class="pstat no">未核算</span>
@@ -89,7 +89,7 @@
             <span class="tag blue">{{ empRows.length }} 人</span>
             <label class="fld">项目筛选
               <select v-model="payProjFilter" @change="onPayProjChange">
-                <option value="">全部项目</option><option v-for="p in auth.projects" :key="p">{{ p }}</option>
+                <option value="">全部项目</option><option v-for="p in projChecks" :key="p">{{ p }}</option>
               </select></label>
             <label class="fld">部门筛选
               <select v-model="payDeptFilter" @change="paySel = ''">
@@ -530,7 +530,7 @@
       <div class="modal" style="width:520px;position:relative">
         <div @click="deleteDialog.show = false" title="关闭" style="position:absolute;top:10px;right:14px;width:30px;height:30px;line-height:30px;text-align:center;border-radius:50%;background:var(--bg-subtle);color:var(--text-3);font-size:16px;font-weight:600;cursor:pointer;z-index:20;box-shadow:0 0 0 4px var(--bg-card)"><Icon name="close" /></div>
         <h3 style="color:var(--danger)">删除 {{ ui.month }} {{ deleteDialog.typeLabel }}薪资数据</h3>
-        <div class="msg err"><Icon name="warning" /> 该操作不可恢复！仅删除该月{{ deleteDialog.typeLabel }}薪资核算结果及这些人员的微调日志，其他维度（员工/管理/案场/总部）数据不受影响。</div>
+        <div class="msg err"><Icon name="warning" /> 该操作不可恢复！仅删除该月{{ deleteDialog.typeLabel }}薪资核算结果及这些人员的微调日志，其他维度（员工/管理/案场/总部）数据不受影响。<template v-if="deleteDialog.type === 'staff' && deleteDialog.projects.length">本次仅删除已勾选核算项目：{{ deleteDialog.projects.join('、') }}。</template></div>
         <div v-if="deleteDialog.loading" class="msg info">查询删除范围…</div>
         <div v-else-if="deleteDialog.err" class="msg err">{{ deleteDialog.err }}</div>
         <template v-else-if="deleteDialog.scope">
@@ -658,7 +658,7 @@ import { money } from '@/utils/format'
 import { toast } from '@/utils/toast'
 import { initStickyCols } from '@/utils/dom'
 import { vDisableWheel } from '@/directives/disableWheel'
-import { ADJUST_GROUPS, FIELD_CN, computeAdjustChanges, payTotalRow, payDeptOptions, filterPayRows, calcProjectFilterValue, isQuarterEndMonth, coefEntryLabel, isZeroPayRow, buildCalcNotice, archiveBlockerText, formatLogTime, filterAdjustLogs, adjustDisabledReason, lockedRecalcConfirmText, SUBSIDY_FIELDS, DEDUCT_FIELDS, subsidyDeductionNet, subsidyDeductionBreakdown } from './payrollLogic'
+import { ADJUST_GROUPS, FIELD_CN, computeAdjustChanges, payTotalRow, payDeptOptions, filterPayRows, calcProjectFilterValue, isQuarterEndMonth, coefEntryLabel, isZeroPayRow, buildCalcNotice, archiveBlockerText, formatLogTime, filterAdjustLogs, adjustDisabledReason, lockedRecalcConfirmText, SUBSIDY_FIELDS, DEDUCT_FIELDS, subsidyDeductionNet, subsidyDeductionBreakdown, staffProjectOptions, uploadedPendingProjects } from './payrollLogic'
 import ResultNotice from './ResultNotice.vue'
 import PayrollRowDetail from './PayrollRowDetail.vue'
 import PayrollAdjustLogTable from './PayrollAdjustLogTable.vue'
@@ -713,7 +713,7 @@ const projPanelOpen = ref(false)
 const projPanelTab = ref('all')
 // 行展开状态：按 tab 维度隔离，避免切换 tab 时串行
 const expandedRows = reactive({ emp: {}, mgr: {}, case: {}, hq: {} })
-const calcProjects = ref(auth.projects.slice())
+const calcProjects = ref(staffProjectOptions(auth.projects))
 const calcMsg = ref('')
 const calcNotice = ref(null)
 const histFile = ref(null)
@@ -770,10 +770,10 @@ const coefStatus = reactive({ mgr: null, hq: null })
 // 按维度删除当月薪资数据：确认弹窗 + 删除日志弹窗（tp 为前端 tab 键，apiType 为后端维度参数）
 const DELETE_TYPE_LABEL = { staff: '员工', mgr: '管理人员', case: '案场人员', hq: '总部人员' }
 const DELETE_API_TYPE = { staff: 'staff', mgr: 'manager', case: 'case', hq: 'hq' }
-const deleteDialog = reactive({ show: false, loading: false, deleting: false, scope: null, err: '', type: 'staff', typeLabel: '员工' })
+const deleteDialog = reactive({ show: false, loading: false, deleting: false, scope: null, err: '', type: 'staff', typeLabel: '员工', projects: [] })
 const deleteLogsDialog = reactive({ show: false, loading: false, logs: [] })
 
-const projChecks = computed(() => auth.projects.filter((p) => p !== '物业总部'))
+const projChecks = computed(() => staffProjectOptions(auth.projects))
 
 // 各项目当月核算进度（数据来自 /api/attendance/status 的扩展字段）
 const projStatusList = computed(() => {
@@ -793,17 +793,18 @@ const projStatusList = computed(() => {
     }
   })
 })
+const pendingCalcRows = computed(() => uploadedPendingProjects(projStatusList.value))
 const projPanelRows = computed(() => (projPanelTab.value === 'todo'
-  ? projStatusList.value.filter((p) => !p.calculated)
+  ? pendingCalcRows.value
   : projStatusList.value))
-const pendingCalcCount = computed(() => projStatusList.value.filter((p) => !p.calculated).length)
+const pendingCalcCount = computed(() => pendingCalcRows.value.length)
 const calcDoneCount = computed(() => projStatusList.value.filter((p) => p.calculated).length)
 const calcArchivedCount = computed(() => projStatusList.value.filter((p) => p.calc_archived).length)
 const calcSelCount = computed(() => calcProjects.value.filter((p) => projChecks.value.includes(p)).length)
 
-/** 一键勾选所有尚未核算的项目 */
+/** 一键勾选已上传考勤且尚未核算的项目 */
 function selectPendingProjects() {
-  calcProjects.value = projStatusList.value.filter((p) => !p.calculated).map((p) => p.project)
+  calcProjects.value = pendingCalcRows.value.map((p) => p.project)
 }
 
 /** 项目行悬停提示：说明考勤、核算、归档三个环节的当前状态 */
@@ -948,14 +949,22 @@ function exportAdjustLogs() {
 
 // 按维度删除：首次请求 409 拿范围统计，force 执行删除；维度内已归档被后端 400 拦截提示先解锁
 async function openDeleteDialog(tp = 'staff') {
-  deleteDialog.type = DELETE_API_TYPE[tp] || 'staff'
+  const apiType = DELETE_API_TYPE[tp] || 'staff'
+  const projects = apiType === 'staff'
+    ? calcProjects.value.filter((p) => projChecks.value.includes(p))
+    : []
+  if (apiType === 'staff' && !projects.length) {
+    return toast('请先在上方「核算项目」勾选要删除的项目', false)
+  }
+  deleteDialog.type = apiType
   deleteDialog.typeLabel = DELETE_TYPE_LABEL[tp] || '员工'
+  deleteDialog.projects = projects
   deleteDialog.show = true
   deleteDialog.loading = true
   deleteDialog.err = ''
   deleteDialog.scope = null
   try {
-    await api('/api/payroll/delete-month', { body: { ym: ui.month, type: deleteDialog.type } })
+    await api('/api/payroll/delete-month', { body: { ym: ui.month, type: deleteDialog.type, projects: deleteDialog.projects } })
   } catch (e) {
     if (e.status === 409 && e.payload && e.payload.need_confirm) {
       deleteDialog.scope = e.payload.scope
@@ -969,7 +978,7 @@ async function confirmDelete() {
   deleteDialog.deleting = true
   deleteDialog.err = ''
   try {
-    const r = await api('/api/payroll/delete-month', { body: { ym: ui.month, type: deleteDialog.type, force: true } })
+    const r = await api('/api/payroll/delete-month', { body: { ym: ui.month, type: deleteDialog.type, projects: deleteDialog.projects, force: true } })
     toast(`已删除 ${ui.month} ${deleteDialog.typeLabel}薪资数据（${r.deleted.total_rows} 行，微调日志 ${r.deleted.adjust_logs} 条）`)
     deleteDialog.show = false
     reloadActive()
@@ -1038,11 +1047,12 @@ function escHtml(s) {
 }
 
 async function doCalc() {
-  if (!calcProjects.value.length) return toast('请至少选择一个项目', false)
-  if (!confirm(`确认核算 ${ui.month}：${calcProjects.value.length} 个项目？同月重复核算将自动覆盖旧数据。`)) return
+  const targets = calcProjects.value.filter((p) => projChecks.value.includes(p))
+  if (!targets.length) return toast('请至少选择一个项目', false)
+  if (!confirm(`确认核算 ${ui.month}：${targets.length} 个项目？同月重复核算将自动覆盖旧数据。`)) return
   try {
     const r = await calcWithLockGuard((force) => api('/api/payroll/calc', {
-      body: { ym: ui.month, projects: calcProjects.value, force },
+      body: { ym: ui.month, projects: targets, force },
     }))
     if (r.__cancelled) return
     calcNotice.value = buildCalcNotice({
@@ -1217,7 +1227,7 @@ function onCardClick(e) {
 }
 
 function syncPayProjFilterFromCalc() {
-  const next = calcProjectFilterValue(calcProjects.value, auth.projects)
+  const next = calcProjectFilterValue(calcProjects.value, projChecks.value)
   if (payProjFilter.value === next) return
   payProjFilter.value = next
   if (!payDepts.value.includes(payDeptFilter.value)) payDeptFilter.value = ''
@@ -1374,7 +1384,7 @@ async function saveCoef() {
 
 onMounted(() => {
   document.addEventListener('click', onCardClick)
-  calcProjects.value = auth.projects.slice()
+  calcProjects.value = staffProjectOptions(auth.projects)
   loadPayroll()
 })
 onBeforeUnmount(() => document.removeEventListener('click', onCardClick))

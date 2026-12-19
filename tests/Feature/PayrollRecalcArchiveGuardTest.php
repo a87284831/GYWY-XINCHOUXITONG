@@ -170,6 +170,25 @@ class PayrollRecalcArchiveGuardTest extends TestCase
         $this->calc()->assertOk();
     }
 
+    public function test_staff_calc_rejects_hq_project_only(): void
+    {
+        $resp = $this->calc(['projects' => ['物业公司总部']]);
+        $resp->assertStatus(400);
+        $this->assertStringContainsString('总部人员核算', $resp->json('error'));
+    }
+
+    public function test_staff_calc_ignores_hq_project_in_mixed_selection(): void
+    {
+        $this->calc(['projects' => ['物业公司总部', self::PROJ]])->assertOk();
+        $staffRowsForHq = DB::table('payroll_results')->where('year_month', self::YM)
+            ->where('staff_legacy_id', 5)
+            ->where('is_manager_row', false)->where('is_case_row', false)->where('is_hq_row', false)
+            ->count();
+        $this->assertSame(0, $staffRowsForHq);
+        $this->expectException(\RuntimeException::class);
+        (new PayrollCalculator())->calculate(self::YM, ['物业公司总部']);
+    }
+
     public function test_recalc_scope_isolation_other_project_archived(): void
     {
         // 测试项目已锁定；只重算第二项目 → 不拦截

@@ -23,9 +23,13 @@ class PayrollWriteController extends ApiController
         $account = $this->requireAccount($request);
         if ($account instanceof JsonResponse) return $account;
         $ym = $request->string('ym')->toString();
-        $projects = array_values(array_filter((array)$request->input('projects', []), 'is_string'));
-        if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $ym) || !$projects) {
+        $rawProjects = array_values(array_filter((array)$request->input('projects', []), 'is_string'));
+        $projects = array_values(array_filter($rawProjects, fn ($p) => trim($p) !== '' && trim($p) !== PayrollCalculator::HQ_PROJECT));
+        if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $ym) || !$rawProjects) {
             return response()->json(['ok' => false, 'error' => '核算月份或项目无效'], 400);
+        }
+        if (!$projects) {
+            return response()->json(['ok' => false, 'error' => '物业公司总部为总部人员载体项目，不参与员工核算，请到「总部人员核算」操作'], 400);
         }
         if ($this->isProjectScope($account)) {
             return response()->json(['ok' => false, 'error' => '仅总部可核定薪资，项目账号无核定权限'], 403);
@@ -205,11 +209,21 @@ class PayrollWriteController extends ApiController
         if (!isset($typeLabels[$type])) {
             return response()->json(['ok' => false, 'error' => '删除维度无效'], 400);
         }
+        // 员工维度可按上方勾选的核算项目限定删除范围；不传 projects 时保持原口径（整月全部项目）
+        $projects = [];
+        if ($type === 'staff' && is_array($request->input('projects'))) {
+            $projects = array_values(array_unique(array_filter(
+                array_map(fn ($p) => trim((string) $p), $request->input('projects')),
+                fn ($p) => $p !== '' && $p !== PayrollCalculator::HQ_PROJECT
+            )));
+        }
         $query = DB::table('payroll_results')->where('year_month', $ym);
         $this->applyRowTypeScope($query, $type);
+        if ($projects) $query->whereIn('project_name', $projects);
         $rows = $query->get();
         if ($rows->isEmpty()) {
-            return response()->json(['ok' => false, 'error' => "该月暂无{$typeLabels[$type]}薪资核算数据"], 404);
+            $scopeHint = $projects ? '所选项目（' . implode('、', $projects) . '）' : '';
+            return response()->json(['ok' => false, 'error' => "{$scopeHint}该月暂无{$typeLabels[$type]}薪资核算数据"], 404);
         }
         $archivedCount = $rows->where('archived', true)->count();
         if ($archivedCount > 0) {
@@ -235,9 +249,10 @@ class PayrollWriteController extends ApiController
         if (!(bool) $request->input('force')) {
             return response()->json(['ok' => false, 'need_confirm' => true, 'scope' => $scope], 409);
         }
-        DB::transaction(function () use ($ym, $type, $staffIds, $scope, $account) {
+        DB::transaction(function () use ($ym, $type, $projects, $staffIds, $scope, $account) {
             $del = DB::table('payroll_results')->where('year_month', $ym);
             $this->applyRowTypeScope($del, $type);
+            if ($projects) $del->whereIn('project_name', $projects);
             $del->delete();
             if ($staffIds) {
                 DB::table('payroll_adjust_logs')->where('ym', $ym)
@@ -254,7 +269,8 @@ class PayrollWriteController extends ApiController
         \Illuminate\Support\Facades\Log::warning('payroll.delete_month', [
             'ym' => $ym, 'type' => $type, 'operator' => $account->username, 'scope' => $scope,
         ]);
-        $this->logOp($request, '薪资删除', "{$ym} 删除{$typeLabels[$type]}薪资数据 {$scope['total_rows']} 行（应发合计 {$scope['total_gross']}，实发合计 {$scope['total_net']}）");
+        $projNote = $projects ? '，项目：' . implode('、', $projects) : '';
+        $this->logOp($request, '薪资删除', "{$ym} 删除{$typeLabels[$type]}薪资数据 {$scope['total_rows']} 行{$projNote}（应发合计 {$scope['total_gross']}，实发合计 {$scope['total_net']}）");
         return response()->json(['ok' => true, 'deleted' => $scope]);
     }
 

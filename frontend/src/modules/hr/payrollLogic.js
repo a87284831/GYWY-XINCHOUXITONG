@@ -156,6 +156,23 @@ export function calcProjectFilterValue(calcProjects, validProjects) {
   return sel.length === 1 ? sel[0] : ''
 }
 
+/** 总部载体项目名（兼容历史两种写法）：员工核算/项目工资表不参与 */
+export const HQ_PROJECT_NAMES = ['物业公司总部', '物业总部']
+
+export function isHqProject(name) {
+  return HQ_PROJECT_NAMES.includes(String(name || '').trim())
+}
+
+/** 员工核算可选项目：排除总部载体项目 */
+export function staffProjectOptions(projects) {
+  return (projects || []).filter((p) => !isHqProject(p))
+}
+
+/** 已上传考勤（有考勤数据）且尚未核算的项目 */
+export function uploadedPendingProjects(list) {
+  return (list || []).filter((p) => p && p.has_data && !p.calculated)
+}
+
 // ---------------- 季度绩效 ----------------
 
 const QUARTER_END_MONTHS = [4, 7, 10, 1]

@@ -5,6 +5,7 @@ import {
   logChangeItems, logNetCompare, filterAdjustLogs,
   adjustDisabledReason, lockedRecalcConfirmText,
   subsidyTotal, deductTotal, subsidyDeductionNet, subsidyDeductionBreakdown,
+  isHqProject, staffProjectOptions, uploadedPendingProjects,
 } from './payrollLogic'
 
 describe('summaryTotals（复刻 renderSummary 合计口径）', () => {
@@ -445,5 +446,33 @@ describe('calcProjectFilterValue（上方核算项目 → 下方项目筛选联�
   it('忽略不在可选列表中的项目', () => {
     expect(calcProjectFilterValue(['甲项目', '不存在项目'], valid)).toBe('甲项目')
     expect(calcProjectFilterValue(['不存在项目'], valid)).toBe('')
+  })
+})
+
+describe('员工核算项目排除总部（物业公司总部/物业总部）', () => {
+  it('识别总部载体项目两种写法', () => {
+    expect(isHqProject('物业公司总部')).toBe(true)
+    expect(isHqProject('物业总部')).toBe(true)
+    expect(isHqProject(' 物业公司总部 ')).toBe(true)
+    expect(isHqProject('菏泽万城花开')).toBe(false)
+    expect(isHqProject('')).toBe(false)
+  })
+  it('员工核算可选项目过滤掉总部', () => {
+    expect(staffProjectOptions(['物业公司总部', '临沂万城花开', '物业总部', '菏泽万城花开']))
+      .toEqual(['临沂万城花开', '菏泽万城花开'])
+  })
+})
+
+describe('uploadedPendingProjects（已上传未核算口径）', () => {
+  it('只选中已上传考勤且未核算的项目，排除考勤未上传与已核算', () => {
+    const list = [
+      { project: 'A', has_data: true, calculated: false },
+      { project: 'B', has_data: false, calculated: false },
+      { project: 'C', has_data: true, calculated: true },
+      { project: 'D', has_data: true, calculated: true, calc_archived: true },
+      { project: 'E', has_data: true, calculated: false, uploaded: false },
+    ]
+    expect(uploadedPendingProjects(list).map((x) => x.project)).toEqual(['A', 'E'])
+    expect(uploadedPendingProjects(null)).toEqual([])
   })
 })

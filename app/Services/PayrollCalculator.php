@@ -122,7 +122,7 @@ class PayrollCalculator
         if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $ym)) {
             throw new RuntimeException('无效月份：' . $ym);
         }
-        $projects = array_values(array_filter(array_map('strval', $projects), fn($p) => $p !== ''));
+        $projects = array_values(array_filter(array_map('strval', $projects), fn($p) => $p !== '' && $p !== self::HQ_PROJECT));
         if (!$projects) throw new RuntimeException('未指定项目');
         return $this->calculateGroup($ym, 'staff', [false, false, false], $projects);
     }
@@ -261,7 +261,7 @@ class PayrollCalculator
         $attBlocks = DB::table('payroll_attendance')->where('year_month', $ym)->where('locked', true)->get()->keyBy('project_name');
         $catMap    = self::categoryMap($ym);
         $staffQ    = DB::table('payroll_staff')->where('deleted', false);
-        if ($category === 'staff') $staffQ->whereIn('project_name', $projects);
+        if ($category === 'staff') $staffQ->whereIn('project_name', $projects)->where('project_name', '!=', self::HQ_PROJECT);
         // 取人：排除钉钉占位档案（name='待同步'）——其无姓名/无项目/无考勤基数，永不出工资行，
         // 出现在任何核算提示里都是噪音。单独统计数量，循环结束后聚合为一条 info 提示（不静默降级，规则#8）。
         $catStaff = $staffQ->get()->filter(fn ($p) => ($catMap[$p->legacy_id] ?? 'staff') === $category);

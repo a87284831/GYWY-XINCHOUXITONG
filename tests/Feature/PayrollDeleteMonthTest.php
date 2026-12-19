@@ -60,10 +60,10 @@ class PayrollDeleteMonthTest extends TestCase
         ]);
     }
 
-    private function insertAdjustLog(string $ym, int $staffId, string $name): void
+    private function insertAdjustLog(string $ym, int $staffId, string $name, string $project = self::PROJ): void
     {
         DB::table('payroll_adjust_logs')->insert([
-            'staff_legacy_id' => $staffId, 'staff_name' => $name, 'project_name' => self::PROJ,
+            'staff_legacy_id' => $staffId, 'staff_name' => $name, 'project_name' => $project,
             'ym' => $ym, 'changes' => json_encode([['field' => 'meal', 'old' => 0, 'new' => 100]]),
             'row_after' => json_encode(['net' => 6600.0]), 'reason' => '测试微调',
             'operator' => '总部管理员', 'operator_role' => 'admin', 'created_at' => now(),
@@ -229,6 +229,60 @@ class PayrollDeleteMonthTest extends TestCase
         $resp->assertStatus(400);
         $this->assertStringContainsString('已归档', $resp->json('error'));
         $this->assertSame(2, DB::table('payroll_results')->where('year_month', self::YM)->count());
+    }
+
+    public function test_delete_staff_scoped_to_selected_projects(): void
+    {
+        $this->insertResultRow(self::YM, 1, '员工A', project: '项目甲');
+        $this->insertResultRow(self::YM, 2, '员工B', project: '项目乙');
+        $this->insertAdjustLog(self::YM, 1, '员工A', '项目甲');
+        $this->insertAdjustLog(self::YM, 2, '员工B', '项目乙');
+
+        // 首次 409：范围统计只包含勾选的项目
+        $resp = $this->postJson('/api/payroll/delete-month', [
+            'ym' => self::YM, 'type' => 'staff', 'projects' => ['项目甲'],
+        ], ['X-Token' => $this->token]);
+        $resp->assertStatus(409);
+        $scope = $resp->json('scope');
+        $this->assertSame(1, $scope['total_rows']);
+        $this->assertSame(['项目甲'], $scope['projects']);
+
+        // 确认删除：仅删除勾选项目的员工行与微调日志
+        $this->postJson('/api/payroll/delete-month', [
+            'ym' => self::YM, 'type' => 'staff', 'projects' => ['项目甲'], 'force' => true,
+        ], ['X-Token' => $this->token])->assertOk();
+
+        $remaining = DB::table('payroll_results')->where('year_month', self::YM)->get();
+        $this->assertCount(1, $remaining);
+        $this->assertSame('项目乙', $remaining->first()->project_name);
+        $this->assertSame(2, (int) $remaining->first()->staff_legacy_id);
+        $logs = DB::table('payroll_adjust_logs')->where('ym', self::YM)->get();
+        $this->assertCount(1, $logs);
+        $this->assertSame(2, (int) $logs->first()->staff_legacy_id);
+    }
+
+    public function test_delete_selected_project_not_blocked_by_other_project_archived(): void
+    {
+        $this->insertResultRow(self::YM, 1, '员工A', project: '项目甲');
+        $this->insertResultRow(self::YM, 2, '员工B', archived: true, project: '项目乙');
+
+        $this->postJson('/api/payroll/delete-month', [
+            'ym' => self::YM, 'type' => 'staff', 'projects' => ['项目甲'], 'force' => true,
+        ], ['X-Token' => $this->token])->assertOk();
+
+        $remaining = DB::table('payroll_results')->where('year_month', self::YM)->get();
+        $this->assertCount(1, $remaining);
+        $this->assertSame('项目乙', $remaining->first()->project_name);
+    }
+
+    public function test_delete_selected_projects_without_data_returns_404(): void
+    {
+        $this->insertResultRow(self::YM, 1, '员工A', project: '项目甲');
+        $resp = $this->postJson('/api/payroll/delete-month', [
+            'ym' => self::YM, 'type' => 'staff', 'projects' => ['项目乙'], 'force' => true,
+        ], ['X-Token' => $this->token]);
+        $resp->assertStatus(404);
+        $this->assertStringContainsString('项目乙', $resp->json('error'));
     }
 
     public function test_delete_does_not_affect_other_months(): void
