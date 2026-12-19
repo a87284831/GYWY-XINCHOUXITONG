@@ -25,6 +25,7 @@ class ProjectController extends ApiController
                 $subIds = $this->org->descendants((int) $node->id);
                 DB::table('org_nodes')->whereIn('id', array_map('intval', $subIds))->delete();
             }
+            $this->logOp($request, '项目删除', "删除项目 {$name}");
             return response()->json(['ok' => true]);
         }
         if ($original && $original !== $name) {
@@ -41,6 +42,7 @@ class ProjectController extends ApiController
                     $this->refreshStaffPaths($node->id, $name);
                 }
             });
+            $this->logOp($request, '项目保存', "项目改名 {$original} → {$name}");
             return response()->json(['ok' => true]);
         }
         DB::table('payroll_projects')->updateOrInsert(['name' => $name], ['status' => $input['status'] ?? '启用', 'data' => json_encode($input, JSON_UNESCAPED_UNICODE), 'updated_at' => now(), 'created_at' => now()]);
@@ -76,6 +78,7 @@ class ProjectController extends ApiController
                 ]);
             }
         }
+        $this->logOp($request, '项目保存', ($original ? "修改项目 {$name}" : "新增项目 {$name}") . '，状态：' . ($input['status'] ?? '启用'));
         return response()->json(['ok' => true]);
     }
 

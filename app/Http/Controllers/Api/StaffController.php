@@ -18,6 +18,7 @@ class StaffController extends ApiController
         $query = DB::table('payroll_staff')->whereIn('legacy_id', $ids);
         if ($this->isProjectScope($account)) $query->where('project_name', $account->project_name);
         $count = $query->update(['deleted' => true, 'updated_at' => now()]);
+        $this->logOp($request, '批量删除人员', "批量删除人员 {$count} 人");
         return response()->json(['ok' => true, 'count' => $count]);
     }
 
@@ -31,6 +32,7 @@ class StaffController extends ApiController
         if ($this->isProjectScope($account)) $query->where('project_name', $account->project_name);
         $rows = $query->get();
         foreach ($rows as $row) { $data = $this->jsonValue($row->data) ?: []; $data['special_deductions'] = $items; DB::table('payroll_staff')->where('legacy_id', $row->legacy_id)->update(['data' => json_encode($data, JSON_UNESCAPED_UNICODE), 'updated_at' => now()]); }
+        $this->logOp($request, '批量扣减', "批量设置专项附加扣除，共 {$rows->count()} 人");
         return response()->json(['ok' => true, 'count' => $rows->count()]);
     }
 
@@ -50,6 +52,7 @@ class StaffController extends ApiController
             $data['tax_mode'] = $mode;
             DB::table('payroll_staff')->where('legacy_id', $row->legacy_id)->update(['data' => json_encode($data, JSON_UNESCAPED_UNICODE), 'updated_at' => now()]);
         }
+        $this->logOp($request, '批量改税', '批量设置个税扣除模式为' . ($mode === 1 ? '6万扣除' : '普通（每月5000累计）') . "，共 {$rows->count()} 人");
         return response()->json(['ok' => true, 'count' => $rows->count()]);
     }
 
@@ -268,6 +271,7 @@ class StaffController extends ApiController
         }
         $msg = "导入完成：新增 {$added} 人，更新 {$updated} 人";
         if ($pending) $msg .= "；{$pending} 人未能按岗位匹配部门（已标为待分配，可在组织页手动调动）";
+        $this->logOp($request, '人员导入', $msg);
         return response()->json(['ok' => true, 'added' => $added, 'updated' => $updated, 'pending' => $pending, 'message' => $msg]);
     }
 
@@ -306,6 +310,7 @@ class StaffController extends ApiController
         if ($request->isMethod('post')) {
             if ($account->role !== 'admin') return response()->json(['ok' => false, 'error' => '仅管理员可设置必填项'], 403);
             \App\Services\StaffProfile::saveRequiredFields((array) $request->input('required', []));
+            $this->logOp($request, '人员字段配置', '更新人员档案必填项配置');
             return response()->json(['ok' => true, 'required' => \App\Services\StaffProfile::requiredFields()]);
         }
         return response()->json(['ok' => true,
@@ -434,7 +439,7 @@ class StaffController extends ApiController
         }
         // 人员分类单选：staff=基层员工 / manager=管理人员 / case=案场人员（与核算三组对应）
 
-        return DB::transaction(function () use ($input, $name, $project, $org, $orgService, $account, $existing, $legacyId) {
+        return DB::transaction(function () use ($input, $name, $project, $org, $orgService, $account, $existing, $legacyId, $request) {
             $duplicate = DB::table('payroll_staff')->where('name', $name)->where('project_name', $project)
                 ->when($legacyId, fn ($query) => $query->where('legacy_id', '!=', $legacyId))->where('deleted', false)->exists();
             if ($duplicate) {
@@ -520,6 +525,7 @@ class StaffController extends ApiController
                     DB::table('payroll_accounts')->where('id', $bound->id)->update(['enabled' => $shouldEnable, 'updated_at' => now()]);
                 }
             }
+            $this->logOp($request, $existing ? '人员修改' : '人员新增', "{$name}（{$project}）" . ($existing ? '更新人员档案' : '新增人员档案'));
             return response()->json(['ok' => true, 'id' => $id, 'person_type_migration' => $migration]);
         });
     }
@@ -547,6 +553,7 @@ class StaffController extends ApiController
         DB::table('payroll_staff')->where('legacy_id', $legacyId)->update([
             'data' => json_encode($data, JSON_UNESCAPED_UNICODE), 'updated_at' => now(),
         ]);
+        $this->logOp($request, '人员扣减', "{$staff->name}（{$staff->project_name}）更新专项附加扣除");
         return response()->json(['ok' => true]);
     }
 
@@ -596,6 +603,8 @@ class StaffController extends ApiController
                 'new_fixed' => $fixed, 'new_base' => $base, 'note' => $request->input('note', ''),
                 'created_by' => $account->username, 'created_at' => now(), 'updated_at' => now(),
             ]);
+            $this->logOp($request, '调薪', "{$staff->name}（{$staff->project_name}）{$request->input('type', '调薪')}，生效日期 {$effective}：固定月薪 {$staff->fixed_monthly}→{$fixed}，基本工资 {$staff->base_salary}→{$base}"
+                . ($request->input('note', '') !== '' ? '；备注：' . $request->input('note', '') : ''));
             return response()->json(['ok' => true]);
         });
     }

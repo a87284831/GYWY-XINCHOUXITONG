@@ -38,6 +38,7 @@ class BudgetController extends ApiController
             ['year' => $year, 'project_name' => $project],
             ['data' => json_encode($data, JSON_UNESCAPED_UNICODE), 'updated_at' => now(), 'created_at' => now()]
         );
+        $this->logOp($request, '预算保存', "{$year}年 {$project} 预算保存，年度合计 {$data['annual']}");
         return response()->json(['ok' => true]);
     }
 
@@ -93,6 +94,7 @@ class BudgetController extends ApiController
                     ['data' => json_encode($data, JSON_UNESCAPED_UNICODE), 'updated_at' => now(), 'created_at' => now()]
                 );
             });
+            $this->logOp($request, '预算导入', "{$year}年 导入预算 " . count($rows) . ' 个项目');
             return response()->json(['ok' => true, 'count' => count($rows)]);
         } catch (\Throwable $error) {
             return response()->json(['ok' => false, 'error' => '预算文件解析失败'], 400);

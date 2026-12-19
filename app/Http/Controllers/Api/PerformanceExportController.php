@@ -73,6 +73,7 @@ class PerformanceExportController extends ApiController
             return $this->domainError($e);
         }
 
+        $this->logOp($request, '绩效导出', "{$ctx['ym']} 导出绩效数据（{$ctx['mode']}）");
         if ($ctx['mode'] === 'split') {
             return $this->zipResponse($data, $ctx['ym']);
         }

@@ -90,6 +90,7 @@ class ExportController extends ApiController
         $rows = $this->rows($ym, $project === '' ? null : $project);
         if ($rows->isEmpty()) return response()->json(['ok' => false, 'error' => '无核算数据'], 404);
         $label = $project !== '' ? $project : '全部项目';
+        $this->logOp($request, '工资导出', "{$ym} 导出{$label}工资表，共 {$rows->count()} 人");
         return $this->singleSheetResponse($request, $rows, $label . ' ' . $ym . '工资表', $ym, $label . '_' . $ym . '工资表.xlsx');
     }
 
@@ -621,6 +622,7 @@ class ExportController extends ApiController
         }
         $book->setActiveSheetIndex(0);
         $filename = ($digest ? '工资汇总导出_' : '工资全量数据包_') . $ym . '.xlsx';
+        $this->logOp($request, '工资导出', "{$ym} 导出" . ($digest ? '工资汇总导出' : '工资全量数据包'));
         return $this->xlsx($book, $filename, $formula);
     }
 
@@ -825,6 +827,7 @@ class ExportController extends ApiController
             $sheet->getRowDimension($rr)->setRowHeight(20);
         }
         $sheet->freezePane('A3');
+        $this->logOp($request, '工资导出', "{$ym} 导出薪资汇总展示" . ($projectFilter !== '' ? "（{$projectFilter}）" : ''));
         return $this->xlsx($book, '薪资汇总展示_' . $ym . ($projectFilter !== '' ? '_' . $projectFilter : '') . '.xlsx');
     }
     public function projectsAll(Request $request)
@@ -854,6 +857,7 @@ class ExportController extends ApiController
             $zip->addFromString($project . '_' . $ym . '工资表.xlsx', $bytes);
         }
         $zip->close();
+        $this->logOp($request, '工资导出', "{$ym} 导出全部项目工资表（zip，共 {$groups->count()} 个项目）");
         return response()->download($zipPath, '全部项目工资表_' . $ym . '.zip', ['Content-Type' => 'application/zip'])->deleteFileAfterSend(true);
     }
 
@@ -874,6 +878,7 @@ class ExportController extends ApiController
         $sheet->fromArray(['发放人数', $rows->count()], null, 'A3');
         $sheet->fromArray(['应发总额', $rows->sum(fn ($r) => (float) ($r['gross'] ?? 0))], null, 'A4');
         $sheet->fromArray(['实发总额', $rows->sum(fn ($r) => (float) ($r['net'] ?? 0))], null, 'A5');
+        $this->logOp($request, '工资导出', "{$ym} 导出薪资驾驶舱");
         return $this->xlsx($book, '薪资驾驶舱_' . $ym . '.xlsx');
     }
 
@@ -987,6 +992,7 @@ class ExportController extends ApiController
             $filename = "考勤导出_{$projectLabel}_{$typeLabel}_{$ym}.xlsx";
         }
 
+        $this->logOp($request, '考勤导出', "{$ym} 导出考勤（{$projectLabel} / {$typeLabel}，{$mode}，共 {$total} 人）");
         return $this->xlsx($book, $filename);
     }
 
@@ -1014,6 +1020,7 @@ class ExportController extends ApiController
             ->get()->map(fn ($r) => $this->jsonValue($r->row_data) ?: [])->filter();
         if ($rows->isEmpty()) return response()->json(['ok' => false, 'error' => '无案场人员核算数据'], 404);
         $rows = collect(\App\Services\PayrollCalculator::orderRows($rows->values()->all()))->values();
+        $this->logOp($request, '工资导出', "{$ym} 导出全部项目案场人员工资表，共 {$rows->count()} 人");
         return $this->singleSheetResponse($request, $rows, $ym . '案场人员工资表', $ym, '案场人员工资表_' . $ym . '.xlsx');
     }
 
@@ -1031,6 +1038,7 @@ class ExportController extends ApiController
             ->get()->map(fn ($r) => $this->jsonValue($r->row_data) ?: [])->filter();
         if ($rows->isEmpty()) return response()->json(['ok' => false, 'error' => '该项目无案场人员核算数据'], 404);
         $rows = collect(\App\Services\PayrollCalculator::orderRows($rows->values()->all()))->values();
+        $this->logOp($request, '工资导出', "{$ym} 导出 {$project} 案场人员工资表，共 {$rows->count()} 人");
         return $this->singleSheetResponse($request, $rows, $project . ' ' . $ym . '案场人员工资表', $ym, $project . '_案场人员工资表_' . $ym . '.xlsx');
     }
 
@@ -1048,6 +1056,7 @@ class ExportController extends ApiController
             ->get()->map(fn ($r) => $this->jsonValue($r->row_data) ?: [])->filter();
         if ($rows->isEmpty()) return response()->json(['ok' => false, 'error' => '无管理人员核算数据'], 404);
         $rows = collect(\App\Services\PayrollCalculator::orderRows($rows->values()->all()))->values();
+        $this->logOp($request, '工资导出', "{$ym} 导出管理人员工资表，共 {$rows->count()} 人");
         return $this->singleSheetResponse($request, $rows, $ym . '管理人员工资表', $ym, '管理人员工资表_' . $ym . '.xlsx');
     }
 
@@ -1065,6 +1074,7 @@ class ExportController extends ApiController
             ->get()->map(fn ($r) => $this->jsonValue($r->row_data) ?: [])->filter();
         if ($rows->isEmpty()) return response()->json(['ok' => false, 'error' => '无总部人员核算数据'], 404);
         $rows = collect(\App\Services\PayrollCalculator::orderRows($rows->values()->all()))->values();
+        $this->logOp($request, '工资导出', "{$ym} 导出总部人员工资表，共 {$rows->count()} 人");
         return $this->singleSheetResponse($request, $rows, $ym . '总部人员工资表', $ym, '总部人员工资表_' . $ym . '.xlsx');
     }
     /** 分项目管理人员工资表导出（仅总部）：选项目 → 该项目管理人员单独一张 Excel */
@@ -1084,6 +1094,7 @@ class ExportController extends ApiController
             ->get()->map(fn ($r) => $this->jsonValue($r->row_data) ?: [])->filter();
         if ($rows->isEmpty()) return response()->json(['ok' => false, 'error' => '该项目无管理人员核算数据'], 404);
         $rows = collect(\App\Services\PayrollCalculator::orderRows($rows->values()->all()))->values();
+        $this->logOp($request, '工资导出', "{$ym} 导出 {$project} 管理人员工资表，共 {$rows->count()} 人");
         return $this->singleSheetResponse($request, $rows, $project . ' ' . $ym . '管理人员工资表', $ym, $project . '_管理人员工资表_' . $ym . '.xlsx');
     }
 
@@ -1130,6 +1141,7 @@ class ExportController extends ApiController
         }
 
         $book->setActiveSheetIndex(0);
+        $this->logOp($request, '工资导出', "{$ym} 导出管理人员数据包，共 {$count} 人");
         return $this->xlsx($book, '管理人员工资表及汇总_' . $ym . '.xlsx', $formula);
     }
 

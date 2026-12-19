@@ -53,6 +53,7 @@ class PayrollYearController extends ApiController
         $stream = fopen('php://memory', 'w+b');
         (new Xlsx($book))->save($stream);
         rewind($stream);
+        $this->logOp($request, '工资导出', "导出 {$year} 年全年发放明细" . ($project !== '' ? "（{$project}）" : ''));
         return response()->streamDownload(fn () => fpassthru($stream), $name,
             ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
     }

@@ -68,7 +68,9 @@ class AdminController extends ApiController
         } catch (\Throwable $e) {
             // 采购库连接失败不影响平台备份
         }
-        $zip->close(); return response()->json(['ok' => true, 'file' => $name]);
+        $zip->close();
+        $this->logOp($request, '系统备份', "生成备份文件 {$name}");
+        return response()->json(['ok' => true, 'file' => $name]);
     }
 
     /** 采购库 PDO 连接（与采购模块同一套配置，默认主库 payroll） */
@@ -175,6 +177,7 @@ class AdminController extends ApiController
                 'created_at' => $now, 'updated_at' => $now,
             ]);
         }
+        $this->logOp($request, '清除数据', '一键清除业务数据' . ($backupFile ? "（清除前已备份 {$backupFile}）" : ''));
         return response()->json(['ok' => true, 'backup' => $backupFile, 'cleared' => $cleared]);
     }
 
@@ -298,6 +301,7 @@ class AdminController extends ApiController
                 $update['password_hash'] = hash('sha256', 'gwxy_' . $password);
             }
             DB::table('payroll_accounts')->where('legacy_id', $id)->update($update);
+            $this->logOp($request, '账号管理', "修改账号 {$old->username}（角色 {$role->role_key}）");
             return response()->json(['ok' => true]);
         }
         if (strlen($password) < 8) return response()->json(['ok' => false, 'error' => '密码至少8位'], 400);
@@ -313,6 +317,7 @@ class AdminController extends ApiController
             'staff_id' => $staffId, 'enabled' => $enabled,
             'password_hash' => hash('sha256', 'gwxy_' . $password), 'data' => json_encode($dataInput, JSON_UNESCAPED_UNICODE),
             'created_at' => now(), 'updated_at' => now()]);
+        $this->logOp($request, '账号管理', "新增账号 {$input['username']}（角色 {$role->role_key}）");
         return response()->json(['ok' => true, 'id' => $newId]);
     }
 
@@ -326,9 +331,12 @@ class AdminController extends ApiController
         if (DB::table('payroll_accounts')->where('legacy_id', $id)->doesntExist()) {
             return response()->json(['ok' => false, 'error' => '账号不存在'], 404);
         }
+        $enabled = (bool) $request->input('enabled', true);
+        $username = (string) (DB::table('payroll_accounts')->where('legacy_id', $id)->value('username') ?? ('#' . $id));
         DB::table('payroll_accounts')->where('legacy_id', $id)->update([
-            'enabled' => (bool) $request->input('enabled', true), 'updated_at' => now(),
+            'enabled' => $enabled, 'updated_at' => now(),
         ]);
+        $this->logOp($request, '账号管理', "账号 {$username} " . ($enabled ? '启用' : '停用'));
         return response()->json(['ok' => true]);
     }
 
@@ -347,6 +355,7 @@ class AdminController extends ApiController
                 'data' => json_encode($role, JSON_UNESCAPED_UNICODE), 'updated_at' => now(), 'created_at' => now(),
             ]);
         }
+        $this->logOp($request, '角色权限', '保存角色与权限配置');
         return response()->json(['ok' => true]);
     }
 
@@ -362,6 +371,7 @@ class AdminController extends ApiController
         DB::table('payroll_accounts')->where('id', $account->id)->update([
             'password_hash' => hash('sha256', 'gwxy_' . $new), 'updated_at' => now(),
         ]);
+        $this->logOp($request, '修改密码', '修改登录密码');
         return response()->json(['ok' => true]);
     }
 }

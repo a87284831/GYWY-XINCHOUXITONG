@@ -52,6 +52,24 @@ abstract class ApiController extends Controller
         return $token;
     }
 
+    /** 写入平台操作日志（op_logs，与采购/登录日志同表），失败不影响主流程 */
+    protected function logOp(Request $request, string $action, string $detail = ''): void
+    {
+        try {
+            $account = $this->account($request);
+            DB::table('op_logs')->insert([
+                'user_id' => $account ? (int) $account->id : 0,
+                'username' => $account ? mb_substr((string) ($account->username ?: $account->name), 0, 50) : '系统',
+                'role' => $account ? mb_substr((string) $account->role, 0, 20) : '-',
+                'action' => mb_substr($action, 0, 50),
+                'detail' => mb_substr($detail, 0, 500),
+                'created_at' => DB::raw('CURRENT_TIMESTAMP'),
+            ]);
+        } catch (\Throwable $e) {
+            // 日志失败不影响主流程
+        }
+    }
+
     protected function cellValue(object $sheet, int $column, int $row): mixed
     {
         $coordinate = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($column) . $row;

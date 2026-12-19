@@ -2,11 +2,9 @@
 
 namespace Tests\Feature;
 
-use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 /**
@@ -24,15 +22,6 @@ class OperationLogsTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        Schema::create('op_logs', function (Blueprint $table) {
-            $table->increments('id');
-            $table->integer('user_id')->nullable();
-            $table->string('username', 50)->default('');
-            $table->string('role', 20)->default('');
-            $table->string('action', 50);
-            $table->string('detail', 500)->default('');
-            $table->dateTime('created_at')->nullable();
-        });
         $adminId = DB::table('payroll_accounts')->insertGetId([
             'legacy_id' => 9002, 'username' => 'hq_admin', 'name' => '总部管理员',
             'role' => 'admin', 'project_name' => null, 'password_hash' => 'x',

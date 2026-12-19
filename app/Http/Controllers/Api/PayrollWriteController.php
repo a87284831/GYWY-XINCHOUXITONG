@@ -48,6 +48,7 @@ class PayrollWriteController extends ApiController
                 \Illuminate\Support\Facades\Log::info('payroll.calc.skipped', ['ym' => $ym, 'projects' => $projects, 'reason' => $result['skipped']]);
             }
             $this->saveSnapshot($ym, 'staff', $account->name ?? $account->username);
+            $this->logOp($request, '薪资核算', "{$ym} 员工工资核算，项目：" . implode('、', $projects) . "，共 {$result['count']} 人");
             return response()->json(['ok' => true, 'count' => $result['count'], 'skipped' => $result['skipped'] ?? [], 'missing' => $result['missing'] ?? [], 'warnings' => $result['warnings'] ?? []]);
         } catch (\Throwable $e) {
             report($e);
@@ -76,6 +77,7 @@ class PayrollWriteController extends ApiController
         try {
             $result = $calc->calculateManagers($ym);
             $this->saveSnapshot($ym, 'mgr', $account->name ?? $account->username);
+            $this->logOp($request, '薪资核算', "{$ym} 管理人员工资核算，共 {$result['count']} 人");
             return response()->json(['ok' => true, 'count' => $result['count'], 'skipped' => $result['skipped'], 'missing' => $result['missing'] ?? [], 'warnings' => $result['warnings'] ?? []]);
         } catch (\Throwable $e) {
             report($e);
@@ -104,6 +106,7 @@ class PayrollWriteController extends ApiController
         try {
             $result = $calc->calculateCaseStaff($ym);
             $this->saveSnapshot($ym, 'case', $account->name ?? $account->username);
+            $this->logOp($request, '薪资核算', "{$ym} 案场人员工资核算，共 {$result['count']} 人");
             return response()->json(['ok' => true, 'count' => $result['count'], 'skipped' => $result['skipped'], 'missing' => $result['missing'] ?? [], 'warnings' => $result['warnings'] ?? []]);
         } catch (\Throwable $e) {
             report($e);
@@ -132,6 +135,7 @@ class PayrollWriteController extends ApiController
         try {
             $result = $calc->calculateHq($ym);
             $this->saveSnapshot($ym, 'hq', $account->name ?? $account->username);
+            $this->logOp($request, '薪资核算', "{$ym} 总部人员工资核算，共 {$result['count']} 人");
             return response()->json(['ok' => true, 'count' => $result['count'], 'skipped' => $result['skipped'], 'missing' => $result['missing'] ?? [], 'warnings' => $result['warnings'] ?? []]);
         } catch (\Throwable $e) {
             report($e);
@@ -173,6 +177,9 @@ class PayrollWriteController extends ApiController
             }
         }
         $query->update(['archived' => $locked, 'updated_at' => now()]);
+        $typeLabels = ['manager' => '管理人员', 'case' => '案场人员', 'hq' => '总部人员'];
+        $typeLabel = $typeLabels[$request->input('type')] ?? '员工';
+        $this->logOp($request, $locked ? '薪资归档' : '取消归档', "{$ym} {$typeLabel}工资表" . ($locked ? '归档锁定' : '取消归档锁定'));
         return response()->json(['ok' => true]);
     }
 
@@ -247,6 +254,7 @@ class PayrollWriteController extends ApiController
         \Illuminate\Support\Facades\Log::warning('payroll.delete_month', [
             'ym' => $ym, 'type' => $type, 'operator' => $account->username, 'scope' => $scope,
         ]);
+        $this->logOp($request, '薪资删除', "{$ym} 删除{$typeLabels[$type]}薪资数据 {$scope['total_rows']} 行（应发合计 {$scope['total_gross']}，实发合计 {$scope['total_net']}）");
         return response()->json(['ok' => true, 'deleted' => $scope]);
     }
 
@@ -475,6 +483,13 @@ class PayrollWriteController extends ApiController
             report($e);
             return response()->json(['ok' => false, 'error' => '微调保存失败，工资与日志已回滚：' . $e->getMessage()], 500);
         }
+
+        $changeText = implode('、', array_map(function ($it) {
+            $label = self::FIELD_LABELS[$it['field']] ?? $it['field'];
+            return $label . ' ' . ($it['old'] === null ? '空' : $it['old']) . ' → ' . $it['new'];
+        }, $changeItems));
+        $this->logOp($request, '微调', "{$ym} {$row['name']}（{$record->project_name}）：{$changeText}"
+            . (trim((string) $request->input('reason', '')) !== '' ? '；原因：' . trim((string) $request->input('reason', '')) : ''));
 
         return response()->json(['ok' => true, 'row' => $row, 'net_floored_raw' => $netFlooredRaw]);
     }
@@ -924,6 +939,8 @@ class PayrollWriteController extends ApiController
 
         // 有错误时生成错误报告 xlsx，供前端下载核对源表
         $errorFile = $stats['error_rows'] ? $this->writeImportErrorReport($stats) : null;
+        $this->logOp($request, '薪资导入', "导入历史工资：Sheet {$stats['sheets']} 个，新增 {$stats['inserted']} 行，更新 {$stats['updated']} 行"
+            . (count($stats['errors']) ? '，错误 ' . count($stats['errors']) . ' 项' : ''));
 
         return response()->json([
             'ok' => true,
@@ -1114,6 +1131,8 @@ class PayrollWriteController extends ApiController
             }
 
             DB::commit();
+            $typeLabels = ['staff' => '员工', 'mgr' => '管理人员', 'case' => '案场人员', 'hq' => '总部人员'];
+            $this->logOp($request, '快照恢复', "{$ym} " . ($typeLabels[$type] ?? $type) . "工资恢复到快照 v{$snap->version}（恢复 {$restored} 行）");
             return response()->json(['ok' => true, 'deleted' => $deleted, 'restored' => $restored]);
         } catch (\Throwable $e) {
             DB::rollBack();

@@ -174,6 +174,8 @@ class ConfigController extends ApiController
         DB::table('legacy_json_snapshots')->updateOrInsert(['file_name' => $file], [
             'payload' => json_encode($data, JSON_UNESCAPED_UNICODE), 'imported_at' => now(),
         ]);
+        $actionMap = ['calc_rules.json' => '薪酬设置', 'symbols.json' => '符号库设置', 'payslip_config.json' => '工资条设置', 'settings.json' => '系统设置'];
+        $this->logOp($request, $actionMap[$file] ?? '系统设置', "保存配置 {$file}");
         $res = ['ok' => true] + $data;
         if ($warning !== null) $res['warning'] = $warning;
         return response()->json($res);

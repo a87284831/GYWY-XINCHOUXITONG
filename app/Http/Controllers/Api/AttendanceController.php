@@ -138,7 +138,11 @@ class AttendanceController extends ApiController
             if ($errors) {
                 return $this->uploadReject($ctx, $errors);
             }
-            return $this->uploadVirtualGroup($ym, $group, $rows, $dryRun, $warnings);
+            $resp = $this->uploadVirtualGroup($ym, $group, $rows, $dryRun, $warnings);
+            if (!$dryRun && $resp->getStatusCode() === 200) {
+                $this->logOp($request, '考勤上传', "{$ym} 上传{$group['label']}汇总表，共 " . count($rows) . ' 人');
+            }
+            return $resp;
         }
 
         if (!DB::table('payroll_projects')->where('name', $project)->exists()) {
@@ -204,6 +208,7 @@ class AttendanceController extends ApiController
         if (!$dryRun) {
             // 整表覆盖：新表完全替换旧块，旧表有而新表没有的人员行随之移除（2026-10-18 用户口径）
             $this->overwriteBlock($ym, $project, $rows);
+            $this->logOp($request, '考勤上传', "{$ym} {$project} 上传考勤表，共 " . count($rows) . ' 人' . ($existing ? '（覆盖旧数据）' : ''));
         }
         return $this->uploadOk($response, $warnings, $infoItems);
     }
@@ -361,7 +366,11 @@ class AttendanceController extends ApiController
         // 虚拟汇总选项（管理员）：从各项目考勤块中剔除该类人员的行，其他人员数据保留
         $group = $isProject ? null : (\App\Services\PayrollCalculator::ATT_VIRTUAL_GROUPS[$project] ?? null);
         if ($group) {
-            return $this->deleteVirtualGroup($ym, $group, $account);
+            $resp = $this->deleteVirtualGroup($ym, $group, $account);
+            if ($resp->getStatusCode() === 200) {
+                $this->logOp($request, '考勤删除', "{$ym} 删除全公司{$group['label']}考勤");
+            }
+            return $resp;
         }
 
         if ($this->isArchived($ym, $project)) {
@@ -375,6 +384,7 @@ class AttendanceController extends ApiController
         DB::table('payroll_attendance')->where('record_key', $ym . '|' . $project)->delete();
         $stats = ['blocks' => $block ? 1 : 0, 'rows' => $rowCount, 'projects' => [$project]];
         $this->writeDeleteLog($ym, $account, "考勤（{$project}）", $stats);
+        $this->logOp($request, '考勤删除', "{$ym} 删除 {$project} 考勤，共 {$stats['rows']} 人");
         return response()->json(['ok' => true, 'stats' => ['blocks' => $stats['blocks'], 'rows' => $stats['rows']]]);
     }
 
@@ -496,6 +506,7 @@ class AttendanceController extends ApiController
             'locked_by' => $locked ? ($account->name ?? $account->username ?? 'admin') : null,
             'updated_at' => now(),
         ]);
+        $this->logOp($request, $locked ? '考勤锁定' : '考勤解锁', "{$ym} {$project} 考勤" . ($locked ? '锁定为最终版本' : '解锁'));
         return response()->json(['ok' => true, 'locked' => $locked]);
     }
 
@@ -585,6 +596,7 @@ class AttendanceController extends ApiController
         $service->writeSheet($sheet, $filtered, $ym, $projLabel, count($projects) > 1, $typeLabel);
 
         $filename = "考勤导出_{$projLabel}_{$ym}_{$typeLabel}.xlsx";
+        $this->logOp($request, '考勤导出', "{$ym} 导出考勤：{$projLabel} / {$typeLabel}，共 " . count($filtered) . ' 人');
         $stream = fopen('php://memory', 'w+b');
         (new Xlsx($book))->save($stream);
         rewind($stream);

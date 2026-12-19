@@ -422,6 +422,7 @@ class PayrollController extends ApiController
             return response()->json(['ok' => false, 'error' => 'ym 参数格式应为 YYYY-MM'], 400);
         }
         $logs = DB::table('payroll_adjust_logs')->where('ym', $ym)->orderBy('id')->get();
+        $this->logOp($request, '工资导出', "{$ym} 导出微调日志，共 {$logs->count()} 条");
 
         $headers = ['时间', '操作人', '角色', '项目', '姓名', '月份', '调整内容', '调整后实发', '原因'];
         return response()->streamDownload(function () use ($logs, $headers) {
@@ -487,6 +488,7 @@ class PayrollController extends ApiController
             return response()->json(['ok' => false, 'error' => '仅总部管理员可导出删除日志'], 403);
         }
         $logs = DB::table('payroll_delete_logs')->orderBy('id', 'desc')->limit(2000)->get();
+        $this->logOp($request, '工资导出', "导出薪资删除日志，共 {$logs->count()} 条");
 
         $headers = ['时间', '操作人', '角色', '删除月份', '删除维度', '总行数', '员工行', '管理行', '案场行', '总部行', '微调日志', '涉及项目', '应发合计', '实发合计'];
         return response()->streamDownload(function () use ($logs, $headers) {
@@ -762,6 +764,7 @@ class PayrollController extends ApiController
             }
             $saved++;
         }
+        $this->logOp($request, '系数保存', "保存{$key} 绩效系数 {$saved} 人");
         return response()->json(['ok' => true, 'saved' => $saved]);
     }
 
