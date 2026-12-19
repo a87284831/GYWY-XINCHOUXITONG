@@ -40,7 +40,9 @@ jobs:
         if: failure()
         run: |
           if [ -f phpunit.log ]; then
-            tail -n 60 phpunit.log | sed 's/^/::error::/'
+            tail -n 120 phpunit.log | base64 -w0 | fold -w 3000 | nl -ba | while read n chunk; do
+              echo "::error::CHUNK${n}:${chunk}"
+            done
           fi
 
   frontend:
