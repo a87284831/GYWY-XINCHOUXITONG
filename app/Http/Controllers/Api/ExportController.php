@@ -364,140 +364,23 @@ class ExportController extends ApiController
             $ms = $book->createSheet();
             $ms->setTitle('管理人员汇总');
             $mgrSummarySheet = $ms;
-            $mgrSummaryInfo = $this->fillMgrSummarySheet($ms, $allMgrs, $ym);
+            $mgrSummaryInfo = $this->fillTypeSummarySheet($ms, $allMgrs, $ym, '管理人员', 'FCE4D6', 'FDF3E0');
         }
 
-        // ===== 案场人员汇总 Sheet（管理人员汇总后，按项目汇总案场人员工资） =====
+        // ===== 案场人员汇总 Sheet（管理人员汇总后，按项目汇总案场人员工资；与管理人员汇总同版式） =====
         if ($allCases->isNotEmpty()) {
             $cs = $book->createSheet();
             $cs->setTitle('案场人员汇总');
-            $cs->setCellValue('A1', $ym . ' 案场人员工资汇总');
-            $cs->mergeCells('A1:H1');
-            $cs->getStyle('A1')->getFont()->setName('微软雅黑')->setBold(true)->setSize(15);
-            $cs->getStyle('A1')->getAlignment()->setHorizontal('center')->setVertical('center');
-            $cs->getStyle('A1')->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('DDEBF7');
-            $cs->getRowDimension(1)->setRowHeight(30);
-            $cHead = ['项目', '人数', '应发工资合计', '五险一金合计', '本月个税', '已发/福利奖金', '实发工资合计', '调个税差额'];
-            foreach ($cHead as $ci => $v) {
-                $col = Coordinate::stringFromColumnIndex($ci + 1) . '2';
-                $cs->setCellValue($col, $v);
-                $cs->getStyle($col)->getFont()->setBold(true);
-                $cs->getStyle($col)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('E2EFDA');
-                $cs->getStyle($col)->getAlignment()->setHorizontal('center');
-            }
-            $cs->getRowDimension(2)->setRowHeight(22);
-            $cr = 3;
-            $csGross = $csSoc = $csTax = $csBonus = $csNet = $csDiff = 0.0; $csCnt = 0;
-            foreach ($allCases->groupBy(fn ($x) => $x['project'] ?? '') as $project => $rows) {
-                $cnt = $rows->count();
-                $gross = round($rows->sum(fn ($x) => (float) ($x['gross'] ?? 0)), 2);
-                $soc = round($rows->sum(fn ($x) => (float) ($x['soc_total'] ?? 0)), 2);
-                $tax = round($rows->sum(fn ($x) => (float) ($x['actual_tax'] ?? 0)), 2);
-                $bonus = round($rows->sum(fn ($x) => (float) ($x['reward'] ?? 0) + (float) ($x['welfare'] ?? 0)), 2);
-                $net = round($rows->sum(fn ($x) => (float) ($x['net'] ?? 0)), 2);
-                $diff = round($rows->sum(fn ($x) => (float) ($x['tax_diff'] ?? 0)), 2);
-                $vals = [$project, $cnt, $gross, $soc, $tax, $bonus, $net, $diff];
-                foreach ($vals as $ci => $v) {
-                    if ($v !== null && !$this->isZeroNumber($v)) $cs->setCellValue(Coordinate::stringFromColumnIndex($ci + 1) . $cr, $v);
-                }
-                $csGross += $gross; $csSoc += $soc; $csTax += $tax; $csBonus += $bonus; $csNet += $net; $csDiff += $diff; $csCnt += $cnt;
-                $cr++;
-            }
-            $cTotal = ['合计', $csCnt, round($csGross, 2), round($csSoc, 2), round($csTax, 2), round($csBonus, 2), round($csNet, 2), round($csDiff, 2)];
-            foreach ($cTotal as $ci => $v) {
-                if ($v !== null && !$this->isZeroNumber($v)) $cs->setCellValue(Coordinate::stringFromColumnIndex($ci + 1) . $cr, $v);
-            }
-            $cs->getStyle("A{$cr}:H{$cr}")->getFont()->setBold(true);
-            $cs->getStyle("A{$cr}:H{$cr}")->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('EBF5E9');
-            $cLast = $cr;
-            $cs->getColumnDimension('A')->setWidth(20);
-            $cs->getColumnDimension('B')->setWidth(8);
-            foreach (['C', 'D', 'E', 'F', 'G', 'H'] as $c) {
-                $cs->getColumnDimension($c)->setWidth(15);
-            }
-            foreach (range(2, $cLast) as $rr) {
-                foreach (['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'] as $cc) {
-                    $st = $cs->getStyle("{$cc}{$rr}");
-                    $st->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN)->setColor(new Color('BFBFBF'));
-                    if (in_array($cc, ['C', 'D', 'E', 'F', 'G', 'H'], true)) $st->getNumberFormat()->setFormatCode('#,##0.00');
-                }
-                $cs->getRowDimension($rr)->setRowHeight(20);
-            }
-            $cs->freezePane('A3');
             $caseSummarySheet = $cs;
-            $caseSummaryInfo = ['first' => 3, 'last' => $cLast - 1, 'total' => $cLast];
+            $caseSummaryInfo = $this->fillTypeSummarySheet($cs, $allCases, $ym, '案场人员', 'E2EFDA', 'EBF5E9');
         }
 
-        // ===== 总部人员汇总 Sheet（管理人员/案场人员汇总后，按项目汇总总部人员工资；五险一金分项列示） =====
+        // ===== 总部人员汇总 Sheet（管理人员/案场人员汇总后，按项目汇总总部人员工资；与管理人员汇总同版式） =====
         if ($allHq->isNotEmpty()) {
             $hs = $book->createSheet();
             $hs->setTitle('总部人员汇总');
-            $hs->setCellValue('A1', $ym . ' 总部人员工资汇总');
-            $hs->mergeCells('A1:L1');
-            $hs->getStyle('A1')->getFont()->setName('微软雅黑')->setBold(true)->setSize(15);
-            $hs->getStyle('A1')->getAlignment()->setHorizontal('center')->setVertical('center');
-            $hs->getStyle('A1')->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('DDEBF7');
-            $hs->getRowDimension(1)->setRowHeight(30);
-            foreach (self::SPLIT_SOC_HEADERS as $ci => $v) {
-                $col = Coordinate::stringFromColumnIndex($ci + 1) . '2';
-                $hs->setCellValue($col, $v);
-                $hs->getStyle($col)->getFont()->setBold(true);
-                $hs->getStyle($col)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('FFF2CC');
-                $hs->getStyle($col)->getAlignment()->setHorizontal('center');
-            }
-            $hs->getRowDimension(2)->setRowHeight(22);
-            $hr = 3;
-            $sums = ['gross' => 0.0, 'pen' => 0.0, 'med' => 0.0, 'une' => 0.0, 'house' => 0.0, 'big' => 0.0,
-                'tax' => 0.0, 'bonus' => 0.0, 'net' => 0.0, 'diff' => 0.0];
-            $hCnt2 = 0;
-            foreach ($allHq->groupBy(fn ($x) => $x['project'] ?? '') as $project => $rows) {
-                $cnt = $rows->count();
-                $m = [
-                    'gross' => round($rows->sum(fn ($x) => (float) ($x['gross'] ?? 0)), 2),
-                    'pen' => round($rows->sum(fn ($x) => (float) ($x['pen'] ?? 0)), 2),
-                    'med' => round($rows->sum(fn ($x) => (float) ($x['med'] ?? 0)), 2),
-                    'une' => round($rows->sum(fn ($x) => (float) ($x['une'] ?? 0)), 2),
-                    'house' => round($rows->sum(fn ($x) => (float) ($x['house'] ?? 0)), 2),
-                    'big' => round($rows->sum(fn ($x) => (float) ($x['big'] ?? 0)), 2),
-                    'tax' => round($rows->sum(fn ($x) => (float) ($x['actual_tax'] ?? 0)), 2),
-                    'bonus' => round($rows->sum(fn ($x) => (float) ($x['reward'] ?? 0) + (float) ($x['welfare'] ?? 0)), 2),
-                    'net' => round($rows->sum(fn ($x) => (float) ($x['net'] ?? 0)), 2),
-                    'diff' => round($rows->sum(fn ($x) => (float) ($x['tax_diff'] ?? 0)), 2),
-                ];
-                $vals = [$project, $cnt, $m['gross'], $m['pen'], $m['med'], $m['une'], $m['house'], $m['big'],
-                    $m['tax'], $m['bonus'], $m['net'], $m['diff']];
-                foreach ($vals as $ci => $v) {
-                    if ($v !== null && !$this->isZeroNumber($v)) $hs->setCellValue(Coordinate::stringFromColumnIndex($ci + 1) . $hr, $v);
-                }
-                foreach ($sums as $k => $_) $sums[$k] += $m[$k];
-                $hCnt2 += $cnt;
-                $hr++;
-            }
-            $hTotal = ['合计', $hCnt2, round($sums['gross'], 2), round($sums['pen'], 2), round($sums['med'], 2),
-                round($sums['une'], 2), round($sums['house'], 2), round($sums['big'], 2), round($sums['tax'], 2),
-                round($sums['bonus'], 2), round($sums['net'], 2), round($sums['diff'], 2)];
-            foreach ($hTotal as $ci => $v) {
-                if ($v !== null && !$this->isZeroNumber($v)) $hs->setCellValue(Coordinate::stringFromColumnIndex($ci + 1) . $hr, $v);
-            }
-            $hs->getStyle("A{$hr}:L{$hr}")->getFont()->setBold(true);
-            $hs->getStyle("A{$hr}:L{$hr}")->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('FFF7E6');
-            $hLast = $hr;
-            $hs->getColumnDimension('A')->setWidth(20);
-            $hs->getColumnDimension('B')->setWidth(8);
-            foreach (['C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L'] as $c) {
-                $hs->getColumnDimension($c)->setWidth(14);
-            }
-            foreach (range(2, $hLast) as $rr) {
-                foreach (self::SPLIT_SOC_LETTERS as $cc) {
-                    $st = $hs->getStyle("{$cc}{$rr}");
-                    $st->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN)->setColor(new Color('BFBFBF'));
-                    if (in_array($cc, ['C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L'], true)) $st->getNumberFormat()->setFormatCode('#,##0.00');
-                }
-                $hs->getRowDimension($rr)->setRowHeight(20);
-            }
-            $hs->freezePane('A3');
             $hqSummarySheet = $hs;
-            $hqSummaryInfo = ['first' => 3, 'last' => $hLast - 1, 'total' => $hLast];
+            $hqSummaryInfo = $this->fillTypeSummarySheet($hs, $allHq, $ym, '总部人员', 'FFF2CC', 'FFF7E6');
         }
 
         // ===== 各项目明细 Sheet（不含管理人员） =====
@@ -536,8 +419,8 @@ class ExportController extends ApiController
                 'total' => $totalRow, 'count' => $count, 'gross' => $grossSum];
             $detailSheetsForCheck[] = ['title' => $mgrSheet->getTitle(), 'total' => $totalRow, 'gross' => $grossSum];
         }
-        // ===== 案场人员 Sheet（所有项目案场人员明细） =====
-        if ($allCases->isNotEmpty()) {
+        // ===== 案场人员 Sheet（所有项目案场人员明细；汇总导出不生成，仅保留上方案场人员汇总） =====
+        if (!$digest && $allCases->isNotEmpty()) {
             $caseSheet = $book->createSheet();
             $caseSheet->setTitle('案场人员');
             $ordered = collect(\App\Services\PayrollCalculator::orderRows($allCases->values()->all()))->values();
@@ -585,8 +468,9 @@ class ExportController extends ApiController
                 'mgrDetail' => $mgrDetailInfo ?? null,
                 'caseDetail' => $caseDetailInfo ?? null,
                 'hqDetail' => $hqDetailInfo ?? null,
-                // 汇总导出（$digest）：没有管理人员/总部人员明细页，改为引用对应汇总页
+                // 汇总导出（$digest）：没有管理人员/案场人员/总部人员明细页，改为引用对应汇总页
                 'mgrSummary' => $digest ? ($mgrSummaryInfo ?? null) : null,
+                'caseSummary' => $digest ? ($caseSummaryInfo ?? null) : null,
                 'hqSummary' => $digest ? ($hqSummaryInfo ?? null) : null,
             ]);
             if (isset($mgrSummarySheet, $mgrSummaryInfo)) {
@@ -596,8 +480,12 @@ class ExportController extends ApiController
                     $this->applySummarySelfTotals($mgrSummarySheet, $mgrSummaryInfo);
                 }
             }
-            if (isset($caseSummarySheet, $caseSummaryInfo, $caseDetailInfo)) {
-                $this->applyRollupFormulas($caseSummarySheet, $caseSummaryInfo, $caseDetailInfo);
+            if (isset($caseSummarySheet, $caseSummaryInfo)) {
+                if (isset($caseDetailInfo)) {
+                    $this->applyRollupFormulasSplit($caseSummarySheet, $caseSummaryInfo, $caseDetailInfo);
+                } elseif ($digest) {
+                    $this->applySummarySelfTotals($caseSummarySheet, $caseSummaryInfo);
+                }
             }
             if (isset($hqSummarySheet, $hqSummaryInfo)) {
                 if (isset($hqDetailInfo)) {
@@ -606,12 +494,16 @@ class ExportController extends ApiController
                     $this->applySummarySelfTotals($hqSummarySheet, $hqSummaryInfo);
                 }
             }
-            // 汇总导出的全表校验：明细页合计 + 管理人员/总部人员汇总合计 = 汇总页总计
+            // 汇总导出的全表校验：明细页合计 + 管理人员/案场人员/总部人员汇总合计 = 汇总页总计
             $extraGross = [];
             if ($digest) {
                 if (isset($mgrSummaryInfo)) {
                     $extraGross[] = ['title' => '管理人员汇总', 'cell' => 'C' . $mgrSummaryInfo['total'],
                         'gross' => round($allMgrs->sum(fn ($x) => (float) ($x['gross'] ?? 0)), 2)];
+                }
+                if (isset($caseSummaryInfo)) {
+                    $extraGross[] = ['title' => '案场人员汇总', 'cell' => 'C' . $caseSummaryInfo['total'],
+                        'gross' => round($allCases->sum(fn ($x) => (float) ($x['gross'] ?? 0)), 2)];
                 }
                 if (isset($hqSummaryInfo)) {
                     $extraGross[] = ['title' => '总部人员汇总', 'cell' => 'C' . $hqSummaryInfo['total'],
@@ -630,8 +522,8 @@ class ExportController extends ApiController
     }
 
     /**
-     * 汇总导出：以工资全量数据包为蓝本，去掉「管理人员」「总部人员」两张逐人明细表，
-     * 仅保留其汇总表（管理人员汇总 / 总部人员汇总）；其余 Sheet、公式模式与校验不变。
+     * 汇总导出：以工资全量数据包为蓝本，去掉「管理人员」「案场人员」「总部人员」三张逐人明细表，
+     * 仅保留其汇总表（管理人员汇总 / 案场人员汇总 / 总部人员汇总）；其余 Sheet、公式模式与校验不变。
      */
     public function summaryDigest(Request $request)
     {
@@ -1011,7 +903,7 @@ class ExportController extends ApiController
         return collect(\App\Services\PayrollCalculator::orderRows($rows))->values();
     }
 
-    /** 案场人员工资表导出：选月份 → 所有项目案场人员一张 Excel，含项目列（仅总部） */
+    /** 案场人员数据包（仅总部）：案场人员工资表 + 案场人员汇总 两个 Sheet（版式同管理人员汇总） */
     public function caseStaff(Request $request)
     {
         $account = $this->requireAccount($request);
@@ -1024,9 +916,10 @@ class ExportController extends ApiController
             ->where('is_case_row', true)->where('is_hq_row', false)
             ->get()->map(fn ($r) => $this->jsonValue($r->row_data) ?: [])->filter();
         if ($rows->isEmpty()) return response()->json(['ok' => false, 'error' => '无案场人员核算数据'], 404);
-        $rows = collect(\App\Services\PayrollCalculator::orderRows($rows->values()->all()))->values();
-        $this->logOp($request, '工资导出', "{$ym} 导出全部项目案场人员工资表，共 {$rows->count()} 人");
-        return $this->singleSheetResponse($request, $rows, $ym . '案场人员工资表', $ym, '案场人员工资表_' . $ym . '.xlsx');
+        return $this->typeBundleResponse(
+            $request, $rows, $ym, '案场人员', '案场人员工资表', '案场人员汇总',
+            '案场人员工资表及汇总_' . $ym . '.xlsx', '导出全部项目案场人员工资表', 'E2EFDA', 'EBF5E9'
+        );
     }
 
     /** 分项目案场人员工资表导出：选项目 → 该项目案场人员单独一张 Excel（总部可任选；项目账号限本项目） */
@@ -1065,7 +958,7 @@ class ExportController extends ApiController
         return $this->singleSheetResponse($request, $rows, $ym . '管理人员工资表', $ym, '管理人员工资表_' . $ym . '.xlsx');
     }
 
-    /** 总部人员工资表导出（仅总部）：选月份 → 物业总部所有人员一张 Excel，含项目列 */
+    /** 总部人员数据包（仅总部）：总部人员工资表 + 总部人员汇总 两个 Sheet（版式同管理人员汇总） */
     public function hqStaff(Request $request)
     {
         $account = $this->requireAccount($request);
@@ -1078,9 +971,10 @@ class ExportController extends ApiController
             ->where('is_hq_row', true)
             ->get()->map(fn ($r) => $this->jsonValue($r->row_data) ?: [])->filter();
         if ($rows->isEmpty()) return response()->json(['ok' => false, 'error' => '无总部人员核算数据'], 404);
-        $rows = collect(\App\Services\PayrollCalculator::orderRows($rows->values()->all()))->values();
-        $this->logOp($request, '工资导出', "{$ym} 导出总部人员工资表，共 {$rows->count()} 人");
-        return $this->singleSheetResponse($request, $rows, $ym . '总部人员工资表', $ym, '总部人员工资表_' . $ym . '.xlsx');
+        return $this->typeBundleResponse(
+            $request, $rows, $ym, '总部人员', '总部人员工资表', '总部人员汇总',
+            '总部人员工资表及汇总_' . $ym . '.xlsx', '导出总部人员工资表', 'FFF2CC', 'FFF7E6'
+        );
     }
     /** 分项目管理人员工资表导出（仅总部）：选项目 → 该项目管理人员单独一张 Excel */
     public function projectManagers(Request $request)
@@ -1119,46 +1013,73 @@ class ExportController extends ApiController
             ->where('is_manager_row', true)->where('is_hq_row', false)
             ->get()->map(fn ($r) => $this->jsonValue($r->row_data) ?: [])->filter();
         if ($rows->isEmpty()) return response()->json(['ok' => false, 'error' => '无管理人员核算数据'], 404);
+        return $this->typeBundleResponse(
+            $request, $rows, $ym, '管理人员', '管理人员工资表', '管理人员汇总',
+            '管理人员工资表及汇总_' . $ym . '.xlsx', '导出管理人员数据包', 'FCE4D6', 'FDF3E0'
+        );
+    }
 
+    /**
+     * 单类人员数据包（仅总部）：明细表 + 汇总表（版式同管理人员汇总），
+     * 管理/案场/总部三个全公司人员工资表共用；有考勤附件时末尾追加附件 Sheet。
+     */
+    private function typeBundleResponse(
+        Request $request,
+        $rows,
+        string $ym,
+        string $label,
+        string $detailSheetName,
+        string $summarySheetName,
+        string $filename,
+        string $opText,
+        string $headerColor,
+        string $totalColor
+    ) {
         $formula = $this->resolveExportMode($request) === 'formula';
         $book = new Spreadsheet();
-        $mgrSheet = $book->getActiveSheet();
+        $detailSheet = $book->getActiveSheet();
         $ordered = collect(\App\Services\PayrollCalculator::orderRows($rows->values()->all()))->values();
         $count = $ordered->count();
         $grossSum = round($ordered->sum(fn ($x) => (float) ($x['gross'] ?? 0)), 2);
         if ($formula) {
-            $totalRow = $this->fillSheetFormula($mgrSheet, $ordered, $ym . '管理人员工资表', $ym);
+            $totalRow = $this->fillSheetFormula($detailSheet, $ordered, $ym . $detailSheetName, $ym);
         } else {
-            $this->fillSheet($mgrSheet, $ordered, $ym . '管理人员工资表');
+            $this->fillSheet($detailSheet, $ordered, $ym . $detailSheetName);
             $totalRow = $count + 3;
         }
-        $mgrSheet->setTitle('管理人员工资表');
+        $detailSheet->setTitle($detailSheetName);
 
         $sumSheet = $book->createSheet();
-        $sumSheet->setTitle('管理人员汇总');
-        $summaryRange = $this->fillMgrSummarySheet($sumSheet, $rows, $ym);
+        $sumSheet->setTitle($summarySheetName);
+        $summaryRange = $this->fillTypeSummarySheet($sumSheet, $rows, $ym, $label, $headerColor, $totalColor);
 
         if ($formula) {
-            $detail = ['title' => $mgrSheet->getTitle(), 'first' => 3, 'last' => $count + 2,
+            $detail = ['title' => $detailSheet->getTitle(), 'first' => 3, 'last' => $count + 2,
                 'total' => $totalRow, 'count' => $count, 'gross' => $grossSum];
             $this->applyRollupFormulasSplit($sumSheet, $summaryRange, $detail);
             $this->fillNotesSheet($book, $ym, [['title' => $detail['title'], 'total' => $totalRow, 'gross' => $grossSum]], null, null);
         }
 
+        $projects = [];
+        foreach ($rows as $row) {
+            $project = (string) ($row['project'] ?? '');
+            if ($project !== '') $projects[$project] = true;
+        }
+        $this->appendAttendanceAttachmentsSheet($book, $ym, array_keys($projects));
         $book->setActiveSheetIndex(0);
-        $this->logOp($request, '工资导出', "{$ym} 导出管理人员数据包，共 {$count} 人");
-        return $this->xlsx($book, '管理人员工资表及汇总_' . $ym . '.xlsx', $formula);
+        $this->logOp($request, '工资导出', "{$ym} {$opText}，共 {$count} 人");
+        return $this->xlsx($book, $filename, $formula);
     }
 
     /** 管理/总部汇总表统一表头：五险一金拆分为养老/医疗/失业/公积金/大病五项，不再合计 */
     private const SPLIT_SOC_HEADERS = ['项目', '人数', '应发工资合计', '养老保险', '医疗保险', '失业保险', '住房公积金', '大病', '本月个税', '已发/福利奖金', '实发工资合计', '调个税差额'];
     private const SPLIT_SOC_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L'];
 
-    /** 管理人员汇总 Sheet 内容（全量数据包、汇总导出、管理人数据包共用）：按项目汇总，五险一金分项列示 */
-    private function fillMgrSummarySheet($ms, $mgrSummaryRows, string $ym): array
+    /** 管理人员/案场人员/总部人员汇总 Sheet（全量数据包、汇总导出、各类数据包共用）：按项目汇总，五险一金分项列示 */
+    private function fillTypeSummarySheet($ms, $summaryRows, string $ym, string $label, string $headerColor, string $totalColor): array
     {
         // 第1行 大标题
-        $ms->setCellValue('A1', $ym . ' 管理人员工资汇总');
+        $ms->setCellValue('A1', $ym . ' ' . $label . '工资汇总');
         $ms->mergeCells('A1:L1');
         $ms->getStyle('A1')->getFont()->setName('微软雅黑')->setBold(true)->setSize(15);
         $ms->getStyle('A1')->getAlignment()->setHorizontal('center')->setVertical('center');
@@ -1169,7 +1090,7 @@ class ExportController extends ApiController
             $col = Coordinate::stringFromColumnIndex($ci + 1) . '2';
             $ms->setCellValue($col, $v);
             $ms->getStyle($col)->getFont()->setBold(true);
-            $ms->getStyle($col)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('FCE4D6');
+            $ms->getStyle($col)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB($headerColor);
             $ms->getStyle($col)->getAlignment()->setHorizontal('center');
         }
         $ms->getRowDimension(2)->setRowHeight(22);
@@ -1177,8 +1098,8 @@ class ExportController extends ApiController
         $mr = 3;
         $sums = ['gross' => 0.0, 'pen' => 0.0, 'med' => 0.0, 'une' => 0.0, 'house' => 0.0, 'big' => 0.0,
             'tax' => 0.0, 'bonus' => 0.0, 'net' => 0.0, 'diff' => 0.0];
-        $msCnt = 0;
-        foreach ($mgrSummaryRows->groupBy(fn ($x) => $x['project'] ?? '') as $project => $rows) {
+        $totalCnt = 0;
+        foreach ($summaryRows->groupBy(fn ($x) => $x['project'] ?? '') as $project => $rows) {
             $cnt = $rows->count();
             $m = [
                 'gross' => round($rows->sum(fn ($x) => (float) ($x['gross'] ?? 0)), 2),
@@ -1198,26 +1119,26 @@ class ExportController extends ApiController
                 if ($v !== null && !$this->isZeroNumber($v)) $ms->setCellValue(Coordinate::stringFromColumnIndex($ci + 1) . $mr, $v);
             }
             foreach ($sums as $k => $_) $sums[$k] += $m[$k];
-            $msCnt += $cnt;
+            $totalCnt += $cnt;
             $mr++;
         }
         // 合计行
-        $mTotal = ['合计', $msCnt, round($sums['gross'], 2), round($sums['pen'], 2), round($sums['med'], 2),
+        $mTotal = ['合计', $totalCnt, round($sums['gross'], 2), round($sums['pen'], 2), round($sums['med'], 2),
             round($sums['une'], 2), round($sums['house'], 2), round($sums['big'], 2), round($sums['tax'], 2),
             round($sums['bonus'], 2), round($sums['net'], 2), round($sums['diff'], 2)];
         foreach ($mTotal as $ci => $v) {
             if ($v !== null && !$this->isZeroNumber($v)) $ms->setCellValue(Coordinate::stringFromColumnIndex($ci + 1) . $mr, $v);
         }
         $ms->getStyle("A{$mr}:L{$mr}")->getFont()->setBold(true);
-        $ms->getStyle("A{$mr}:L{$mr}")->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('FDF3E0');
-        $mLast = $mr;
+        $ms->getStyle("A{$mr}:L{$mr}")->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB($totalColor);
+        $last = $mr;
         // 样式：列宽/边框/金额格式
         $ms->getColumnDimension('A')->setWidth(20);
         $ms->getColumnDimension('B')->setWidth(8);
         foreach (['C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L'] as $c) {
             $ms->getColumnDimension($c)->setWidth(14);
         }
-        foreach (range(2, $mLast) as $rr) {
+        foreach (range(2, $last) as $rr) {
             foreach (self::SPLIT_SOC_LETTERS as $cc) {
                 $st = $ms->getStyle("{$cc}{$rr}");
                 $st->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN)->setColor(new Color('BFBFBF'));
@@ -1226,7 +1147,7 @@ class ExportController extends ApiController
             $ms->getRowDimension($rr)->setRowHeight(20);
         }
         $ms->freezePane('A3');
-        return ['first' => 3, 'last' => $mLast - 1, 'total' => $mLast];
+        return ['first' => 3, 'last' => $last - 1, 'total' => $last];
     }
 
     /**
@@ -1854,9 +1775,11 @@ class ExportController extends ApiController
         $mgrRef = $mgr ? $this->sheetRef($mgr['title']) : null;
         $mgrRange = $mgr ? "B3:B{$mgr['last']}" : null;
         $mgrGrossRange = $mgr ? "{$grossCol}3:{$grossCol}{$mgr['last']}" : null;
-        // 汇总导出：无管理人员/总部人员明细页，改写为引用各自汇总页
+        // 汇总导出：无管理人员/案场人员/总部人员明细页，改写为引用各自汇总页
         $mgrSum = $ctx['mgrSummary'] ?? null;
         $mgrSumRef = $mgrSum ? $this->sheetRef('管理人员汇总') : null;
+        $caseSum = $ctx['caseSummary'] ?? null;
+        $caseSumRef = $caseSum ? $this->sheetRef('案场人员汇总') : null;
         $hqSum = $ctx['hqSummary'] ?? null;
         $hqSumRef = $hqSum ? $this->sheetRef('总部人员汇总') : null;
 
@@ -1911,17 +1834,17 @@ class ExportController extends ApiController
         }
 
         // 案场人员 / 物业总部合计行
-        foreach ([['row' => $ctx['caseTotal'], 'detail' => $ctx['caseDetail'] ?? null],
-                  ['row' => $ctx['hqTotal'] ?? null, 'detail' => $ctx['hqDetail'] ?? null]] as $item) {
+        foreach ([['row' => $ctx['caseTotal'], 'detail' => $ctx['caseDetail'] ?? null, 'summary' => $caseSum, 'summaryRef' => $caseSumRef],
+                  ['row' => $ctx['hqTotal'] ?? null, 'detail' => $ctx['hqDetail'] ?? null, 'summary' => $hqSum, 'summaryRef' => $hqSumRef]] as $item) {
             if (!$item['row']) continue;
             $rr = $item['row'];
             if ($item['detail']) {
                 $ref = $this->sheetRef($item['detail']['title']);
                 $this->putFormulaFromCell($sheet, "F{$rr}", "=COUNTA({$ref}!{$nameCol}3:{$nameCol}{$item['detail']['last']})");
                 $this->putFormulaFromCell($sheet, "G{$rr}", "={$ref}!{$grossCol}{$item['detail']['total']}");
-            } elseif ($hqSum && $item['row'] === ($ctx['hqTotal'] ?? null)) {
-                $this->putFormulaFromCell($sheet, "F{$rr}", "={$hqSumRef}!B{$hqSum['total']}");
-                $this->putFormulaFromCell($sheet, "G{$rr}", "={$hqSumRef}!C{$hqSum['total']}");
+            } elseif ($item['summary']) {
+                $this->putFormulaFromCell($sheet, "F{$rr}", "={$item['summaryRef']}!B{$item['summary']['total']}");
+                $this->putFormulaFromCell($sheet, "G{$rr}", "={$item['summaryRef']}!C{$item['summary']['total']}");
             } else {
                 continue;
             }
@@ -1947,7 +1870,7 @@ class ExportController extends ApiController
         $this->putFormulaFromCell($sheet, "M{$gr}", "=IF(K{$gr}>0,L{$gr}/K{$gr},\"\")");
     }
 
-    /** 管理/总部汇总页（12 列，五险一金分项）：逐项目 SUMIF + 合计行引用明细合计行 */
+    /** 管理/案场/总部汇总页（12 列，五险一金分项）：逐项目 SUMIF + 合计行引用明细合计行 */
     private function applyRollupFormulasSplit($sheet, array $range, array $detail): void
     {
         [, $col] = $this->formulaLayout();
@@ -1991,40 +1914,8 @@ class ExportController extends ApiController
         $this->putFormulaFromCell($sheet, "L{$t}", "={$ref}!{$col['个税补差']}{$detail['total']}");
     }
 
-    /** 辅助汇总页（案场人员汇总）：逐项目 SUMIF + 合计行引用明细合计行（8 列，五险一金合计） */
-    private function applyRollupFormulas($sheet, array $range, array $detail): void
-    {
-        [, $col] = $this->formulaLayout();
-        $ref = $this->sheetRef($detail['title']);
-        $nameCol = $col['姓名'];
-        $rngB = "B3:B{$detail['last']}";
-        $sumIf = fn (string $letter, string $crit) =>
-            "SUMIF({$ref}!{$rngB},{$crit},{$ref}!{$letter}3:{$letter}{$detail['last']})";
-
-        for ($r = $range['first']; $r <= $range['last']; $r++) {
-            $crit = "A{$r}";
-            $this->putFormulaFromCell($sheet, "B{$r}", "=COUNTIF({$ref}!{$rngB},{$crit})");
-            foreach (['C' => $col['应发工资合计'], 'D' => $col['五险一金合计'], 'E' => $col['本月个税'],
-                       'G' => $col['实发工资'], 'H' => $col['个税补差']] as $target => $letter) {
-                $this->putFormulaFromCell($sheet, "{$target}{$r}", '=ROUND(' . $sumIf($letter, $crit) . ',2)');
-            }
-            $this->putFormulaFromCell($sheet, "F{$r}",
-                '=ROUND(' . $sumIf($col['月度奖励'], $crit) . '+' . $sumIf($col['已发福利'], $crit) . ',2)');
-        }
-
-        $t = $range['total'];
-        $this->putFormulaFromCell($sheet, "B{$t}", "=COUNTA({$ref}!{$nameCol}3:{$nameCol}{$detail['last']})");
-        $this->putFormulaFromCell($sheet, "C{$t}", "={$ref}!{$col['应发工资合计']}{$detail['total']}");
-        $this->putFormulaFromCell($sheet, "D{$t}", "={$ref}!{$col['五险一金合计']}{$detail['total']}");
-        $this->putFormulaFromCell($sheet, "E{$t}", "={$ref}!{$col['本月个税']}{$detail['total']}");
-        $this->putFormulaFromCell($sheet, "F{$t}",
-            "=ROUND({$ref}!{$col['月度奖励']}{$detail['total']}+{$ref}!{$col['已发福利']}{$detail['total']},2)");
-        $this->putFormulaFromCell($sheet, "G{$t}", "={$ref}!{$col['实发工资']}{$detail['total']}");
-        $this->putFormulaFromCell($sheet, "H{$t}", "={$ref}!{$col['个税补差']}{$detail['total']}");
-    }
-
     /**
-     * 汇总导出：管理人员汇总 / 总部人员汇总没有对应明细页时，
+     * 汇总导出：管理人员汇总 / 案场人员汇总 / 总部人员汇总没有对应明细页时，
      * 项目行保留系统值，合计行改为对上述项目行求和（B~L 列，五险一金分项）。
      */
     private function applySummarySelfTotals($sheet, array $range): void
@@ -2126,7 +2017,7 @@ class ExportController extends ApiController
             $this->putFormula($sheet, "B{$sumRow}", '=ROUND(SUM(' . implode(',', $refs) . '),2)',
                 round(array_sum(array_column($details, 'gross')) + $extraCached, 2));
             $sheet->setCellValue("C{$sumRow}", '各明细页「应发工资合计」列合计行之和'
-                . ($extraGrossRefs ? '（含管理人员/总部人员汇总合计）' : ''));
+                . ($extraGrossRefs ? '（含管理人员/案场人员/总部人员汇总合计）' : ''));
             $r++;
 
             $grandRow = $r;

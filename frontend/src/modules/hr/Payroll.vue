@@ -692,7 +692,7 @@ const TP_META = {
     hint: '案场人员（人员档案中勾选"是否案场人员"）不参与项目工资表核算，由这里按月份汇总所有项目案场人员单独核算生成案场人员工资表；各项目可查看/导出本项目案场人员。',
     tableHint: '案场人员工资表各项目可查看/导出本项目数据；归档锁定后禁止修改、重算，仅超管可解锁。微调操作与项目工资表一致。',
     empty: '该月暂无案场人员核算数据。点击"案场人员核算"生成。',
-    export: () => download(`/api/export/case-staff?ym=${ui.month}`, `案场人员工资表_${ui.month}.xlsx`),
+    export: () => download(`/api/export/case-staff?ym=${ui.month}`, `案场人员工资表及汇总_${ui.month}.xlsx`),
     calcApi: '/api/payroll/calc-case', listApi: '/api/payroll?ym=&type=case',
   },
   hq: {
@@ -700,7 +700,7 @@ const TP_META = {
     hint: '物业总部所有人员（不区分是否管理人员/案场人员标记）不参与项目工资表与管理/案场人员核算，由这里单独核算生成总部人员工资表；总部考勤表随项目考勤单独上传（项目=物业总部）。仅总部可查看/导出/锁定。',
     tableHint: '总部人员工资表仅总部可见；项目账号无法查看/导出。归档锁定后禁止修改、重算，仅超管可解锁。微调操作与项目工资表一致。',
     empty: '该月暂无总部人员核算数据。请先上传物业总部考勤表，再点击"总部人员核算"生成。',
-    export: () => download(`/api/export/hq-staff?ym=${ui.month}`, `总部人员工资表_${ui.month}.xlsx`),
+    export: () => download(`/api/export/hq-staff?ym=${ui.month}`, `总部人员工资表及汇总_${ui.month}.xlsx`),
     calcApi: '/api/payroll/calc-hq', listApi: '/api/payroll?ym=&type=hq',
   },
 }

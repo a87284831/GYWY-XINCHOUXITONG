@@ -10,7 +10,7 @@ use Tests\TestCase;
 
 /**
  * 汇总导出（GET /api/export/summary-digest）：
- * 以工资全量数据包为蓝本，去掉「管理人员」「总部人员」两张逐人明细表，
+ * 以工资全量数据包为蓝本，去掉「管理人员」「案场人员」「总部人员」三张逐人明细表，
  * 保留其汇总表；其余 Sheet、带公式模式与全表校验保持不变。
  */
 class SummaryDigestExportTest extends TestCase
@@ -85,24 +85,24 @@ class SummaryDigestExportTest extends TestCase
         return $book;
     }
 
-    public function test_formula_mode_drops_mgr_and_hq_detail_sheets_but_keeps_summary_sheets(): void
+    public function test_formula_mode_drops_mgr_case_hq_detail_sheets_but_keeps_summary_sheets(): void
     {
         $this->seedFullSet();
         $book = $this->loadBook('/api/export/summary-digest', 'formula');
         $names = $book->getSheetNames();
 
-        // 保留：主汇总 + 三类汇总 + 各项目明细 + 案场人员明细 + 说明
+        // 保留：主汇总 + 三类汇总 + 各项目明细 + 说明
         $this->assertSame('汇总', $names[0]);
         $this->assertContains('管理人员汇总', $names);
         $this->assertContains('案场人员汇总', $names);
         $this->assertContains('总部人员汇总', $names);
         $this->assertContains('甲项目 2026-09工资表', $names);
         $this->assertContains('乙项目 2026-09工资表', $names);
-        $this->assertContains('2026-09案场人员工资表', $names);
         $this->assertSame('说明', end($names));
 
-        // 去掉：管理人员明细与总部人员明细
+        // 去掉：管理人员/案场人员/总部人员明细
         $this->assertNotContains('2026-09管理人员工资表', $names, '汇总导出不应包含管理人员明细表');
+        $this->assertNotContains('2026-09案场人员工资表', $names, '汇总导出不应包含案场人员明细表');
         $this->assertNotContains('2026-09总部人员工资表', $names, '汇总导出不应包含总部人员明细表');
 
         // 汇总页：管理人员列/合计行改为引用「管理人员汇总」「总部人员汇总」页
@@ -122,6 +122,10 @@ class SummaryDigestExportTest extends TestCase
         $rMgrTotal = $rowOf['管理人员合计'];
         $this->assertStringStartsWith("='管理人员汇总'!B", (string) $summary->getCell("F{$rMgrTotal}")->getValue());
         $this->assertStringStartsWith("='管理人员汇总'!C", (string) $summary->getCell("G{$rMgrTotal}")->getValue());
+
+        $rCaseTotal = $rowOf['案场人员合计'];
+        $this->assertStringStartsWith("='案场人员汇总'!B", (string) $summary->getCell("F{$rCaseTotal}")->getValue());
+        $this->assertStringStartsWith("='案场人员汇总'!C", (string) $summary->getCell("G{$rCaseTotal}")->getValue());
 
         $rHqTotal = $rowOf['物业总部合计'];
         $this->assertStringStartsWith("='总部人员汇总'!B", (string) $summary->getCell("F{$rHqTotal}")->getValue());
@@ -150,6 +154,24 @@ class SummaryDigestExportTest extends TestCase
             $this->assertStringStartsWith('=ROUND(SUM(', (string) $mgrSum->getCell("{$c}{$mgrTotalRow}")->getValue(), "管理人员汇总合计行 {$c} 应为 SUM 公式");
         }
 
+        $caseSum = $book->getSheetByName('案场人员汇总');
+        $caseHead = [];
+        foreach (range('A', 'L') as $c) $caseHead[] = $caseSum->getCell("{$c}2")->getValue();
+        $this->assertSame($splitHeaders, $caseHead, '案场人员汇总应与管理人员汇总同版式（五险一金分项列示）');
+        $this->assertEquals(5000, (float) $caseSum->getCell('C3')->getValue(), '案场项目行应保留系统值');
+        $this->assertEquals(500, (float) $caseSum->getCell('D3')->getValue(), '养老保险');
+        $this->assertEquals(400, (float) $caseSum->getCell('G3')->getValue(), '住房公积金');
+        $caseTotalRow = null;
+        foreach ($caseSum->toArray(null, true, false, false) as $i => $r) {
+            if (trim((string) ($r[0] ?? '')) === '合计') $caseTotalRow = $i + 1;
+        }
+        $this->assertNotNull($caseTotalRow);
+        $this->assertStringStartsWith('=SUM(', (string) $caseSum->getCell("B{$caseTotalRow}")->getValue());
+        $this->assertStringStartsWith('=ROUND(SUM(', (string) $caseSum->getCell("C{$caseTotalRow}")->getValue());
+        foreach (['D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L'] as $c) {
+            $this->assertStringStartsWith('=ROUND(SUM(', (string) $caseSum->getCell("{$c}{$caseTotalRow}")->getValue(), "案场人员汇总合计行 {$c} 应为 SUM 公式");
+        }
+
         $hqSum = $book->getSheetByName('总部人员汇总');
         $hqHead = [];
         foreach (range('A', 'L') as $c) $hqHead[] = $hqSum->getCell("{$c}2")->getValue();
@@ -163,7 +185,7 @@ class SummaryDigestExportTest extends TestCase
         $this->assertStringStartsWith('=ROUND(SUM(', (string) $hqSum->getCell("C{$hqTotalRow}")->getValue());
         $this->assertStringStartsWith('=ROUND(SUM(', (string) $hqSum->getCell("H{$hqTotalRow}")->getValue());
 
-        // 说明页全表校验：合计引用包含明细页 + 管理人员/总部人员汇总合计，差异为 0
+        // 说明页全表校验：合计引用包含明细页 + 管理人员/案场人员/总部人员汇总合计，差异为 0
         $notes = $book->getSheetByName('说明');
         $noteGrid = $notes->toArray(null, true, false, false);
         $sumRow = $grandRow = $diffRow = null;
@@ -177,6 +199,7 @@ class SummaryDigestExportTest extends TestCase
         $sumFormula = (string) $notes->getCell("B{$sumRow}")->getValue();
         $this->assertStringContainsString('SUM(', $sumFormula);
         $this->assertStringContainsString("'管理人员汇总'!", $sumFormula, '校验合计应包含管理人员汇总');
+        $this->assertStringContainsString("'案场人员汇总'!", $sumFormula, '校验合计应包含案场人员汇总');
         $this->assertStringContainsString("'总部人员汇总'!", $sumFormula, '校验合计应包含总部人员汇总');
         $rGrand = $rowOf['总计'];
         $this->assertSame("='汇总'!G{$rGrand}", $notes->getCell('B' . $grandRow)->getValue());
@@ -184,26 +207,28 @@ class SummaryDigestExportTest extends TestCase
         $this->assertSame('一致', $notes->getCell('B' . ($diffRow + 1))->getOldCalculatedValue());
     }
 
-    public function test_plain_mode_has_no_notes_sheet_and_no_mgr_hq_detail(): void
+    public function test_plain_mode_has_no_notes_sheet_and_no_mgr_case_hq_detail(): void
     {
         $this->seedFullSet();
         $book = $this->loadBook('/api/export/summary-digest', 'plain');
         $names = $book->getSheetNames();
         $this->assertNotContains('说明', $names);
         $this->assertNotContains('2026-09管理人员工资表', $names);
+        $this->assertNotContains('2026-09案场人员工资表', $names);
         $this->assertNotContains('2026-09总部人员工资表', $names);
         $this->assertContains('管理人员汇总', $names);
+        $this->assertContains('案场人员汇总', $names);
         $this->assertContains('总部人员汇总', $names);
-        $this->assertContains('2026-09案场人员工资表', $names);
         $this->assertContains('甲项目 2026-09工资表', $names);
     }
 
-    public function test_full_package_export_still_contains_mgr_and_hq_detail_sheets(): void
+    public function test_full_package_export_still_contains_mgr_case_hq_detail_sheets(): void
     {
         $this->seedFullSet();
         $book = $this->loadBook('/api/export/summary', 'formula');
         $names = $book->getSheetNames();
         $this->assertContains('2026-09管理人员工资表', $names, '全量数据包仍应保留管理人员明细');
+        $this->assertContains('2026-09案场人员工资表', $names, '全量数据包仍应保留案场人员明细');
         $this->assertContains('2026-09总部人员工资表', $names, '全量数据包仍应保留总部人员明细');
     }
 }

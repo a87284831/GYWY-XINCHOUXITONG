@@ -47,8 +47,8 @@
         </div>
         <div class="exp-desc">
           {{ isProjectScope
-            ? '汇总 + 本项目明细（不含管理人员/总部人员明细）。'
-            : '汇总 + 各类汇总 + 各项目明细 + 案场人员明细；管理人员、总部人员只保留汇总表，不含逐人明细。' }}
+            ? '汇总 + 本项目明细 + 案场人员汇总（不含管理人员/总部人员明细）。'
+            : '汇总 + 管理人员/案场人员/总部人员汇总 + 各项目明细；管理人员、案场人员、总部人员只保留汇总表，不含逐人明细。' }}
         </div>
         <div class="exp-foot">
           <span class="hint" :title="`工资汇总导出_${ui.month}.xlsx`">工资汇总导出_{{ ui.month }}.xlsx</span>
@@ -114,9 +114,9 @@
             <b>案场人员工资表（全公司）</b>
             <span class="tag purple">仅总部</span>
           </div>
-          <div class="exp-desc">全部项目案场人员一张表；项目账号请用「分项目工资表 → 案场人员本科目」导出本项目。</div>
+          <div class="exp-desc">全部项目案场人员：Sheet1 全员明细，Sheet2 按项目汇总人数/应发/五险一金/个税/实发；项目账号请用「分项目工资表 → 案场人员本科目」导出本项目。</div>
           <div class="exp-foot">
-            <span class="hint" :title="`案场人员工资表_${ui.month}.xlsx`">案场人员工资表_{{ ui.month }}.xlsx</span>
+            <span class="hint" :title="`案场人员工资表及汇总_${ui.month}.xlsx`">案场人员工资表及汇总_{{ ui.month }}.xlsx</span>
             <button class="btn primary sm" @click="go('caseAll')">导出</button>
           </div>
         </div>
@@ -126,9 +126,9 @@
             <b>总部人员工资表</b>
             <span class="tag purple">仅总部</span>
           </div>
-          <div class="exp-desc">物业公司总部全部人员单独核算结果，仅总部可导出。</div>
+          <div class="exp-desc">物业公司总部全部人员：Sheet1 全员明细，Sheet2 按项目汇总人数/应发/五险一金/个税/实发，仅总部可导出。</div>
           <div class="exp-foot">
-            <span class="hint" :title="`总部人员工资表_${ui.month}.xlsx`">总部人员工资表_{{ ui.month }}.xlsx</span>
+            <span class="hint" :title="`总部人员工资表及汇总_${ui.month}.xlsx`">总部人员工资表及汇总_{{ ui.month }}.xlsx</span>
             <button class="btn primary sm" @click="go('hqAll')">导出</button>
           </div>
         </div>
@@ -253,8 +253,8 @@ const generatedFiles = computed(() => {
       key: 'summaryDigest', name: `工资汇总导出_${ym}.xlsx`,
       tag: '汇总版', tagClass: 'blue',
       sheets: isProjectScope.value
-        ? ['汇总', '本项目明细', '案场人员']
-        : ['汇总', '管理人员汇总', '案场人员汇总', '总部人员汇总', '各项目明细', '案场人员'],
+        ? ['汇总', '本项目明细', '案场人员汇总']
+        : ['汇总', '管理人员汇总', '案场人员汇总', '总部人员汇总', '各项目明细'],
     },
     {
       key: 'zip', name: zipFilename.value, tag: 'ZIP', tagClass: 'gray',
@@ -271,8 +271,8 @@ const generatedFiles = computed(() => {
         key: 'mgr', name: `管理人员工资表及汇总_${ym}.xlsx`, tag: '2 个 Sheet', tagClass: 'blue',
         sheets: ['管理人员工资表', '管理人员汇总'],
       },
-      { key: 'case', name: `案场人员工资表_${ym}.xlsx`, tag: '全公司', tagClass: 'blue', sheets: ['案场人员工资表'] },
-      { key: 'hq', name: `总部人员工资表_${ym}.xlsx`, tag: '仅总部', tagClass: 'purple', sheets: ['总部人员工资表'] },
+      { key: 'case', name: `案场人员工资表及汇总_${ym}.xlsx`, tag: '2 个 Sheet', tagClass: 'blue', sheets: ['案场人员工资表', '案场人员汇总'] },
+      { key: 'hq', name: `总部人员工资表及汇总_${ym}.xlsx`, tag: '2 个 Sheet', tagClass: 'blue', sheets: ['总部人员工资表', '总部人员汇总'] },
     )
   }
   try {
@@ -338,9 +338,9 @@ function go(mode) {
       toast(e.message || '导出失败', false)
     }
   } else if (mode === 'hqAll') {
-    download(`/api/export/hq-staff?ym=${ym}&mode=${exportMode}`, `总部人员工资表_${ym}.xlsx`)
+    download(`/api/export/hq-staff?ym=${ym}&mode=${exportMode}`, `总部人员工资表及汇总_${ym}.xlsx`)
   } else if (mode === 'caseAll') {
-    download(`/api/export/case-staff?ym=${ym}&mode=${exportMode}`, `案场人员工资表_${ym}.xlsx`)
+    download(`/api/export/case-staff?ym=${ym}&mode=${exportMode}`, `案场人员工资表及汇总_${ym}.xlsx`)
   } else if (mode === 'mgrAll') {
     download(`/api/export/managers-bundle?ym=${ym}&mode=${exportMode}`, `管理人员工资表及汇总_${ym}.xlsx`)
   }
