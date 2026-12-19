@@ -32,18 +32,7 @@ jobs:
           chmod -R 775 storage bootstrap/cache
 
       - name: PHPUnit
-        run: |
-          set -o pipefail
-          php vendor/bin/phpunit 2>&1 | tee phpunit.log
-
-      - name: Dump PHPUnit failure
-        if: failure()
-        run: |
-          if [ -f phpunit.log ]; then
-            tail -n 120 phpunit.log | base64 -w0 | fold -w 3000 | nl -ba | while read n chunk; do
-              echo "::error::CHUNK${n}:${chunk}"
-            done
-          fi
+        run: php vendor/bin/phpunit
 
   frontend:
     runs-on: ubuntu-latest
