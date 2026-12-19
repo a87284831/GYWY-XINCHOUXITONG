@@ -195,10 +195,18 @@ class DingtalkCallbackController extends ApiController
         $dismissed = $this->dt->getDismissedUsers();
         // dimInfos: uid => ['name','last_work_date','main_dept_id'] (real resignation data)
         $dimInfos = $this->dt->getDismissedUserInfos(array_keys($dismissed));
+        // 员工离职记录：dimissionInfos 实测对多数离职人员不返回 lastWorkDay/整人缺失，
+        // 真实离职日期以通讯录 empLeaveRecords 的 leaveTime 为准（兜底并回填档案 resign_date）
+        $leaveRecords = [];
+        try {
+            $leaveRecords = (array) $this->dt->getLeaveRecords(now()->subDays(360)->format('Y-m-d\TH:i:s\Z'));
+        } catch (\Throwable $e) {
+            Log::warning('钉钉离职记录 empLeaveRecords 拉取失败，本次不回填离职日期: ' . $e->getMessage());
+        }
 
         DB::beginTransaction();
         try {
-            $this->syncFullSyncInTransaction($stats, $maxId, $depts, $users, $dismissed, $dimInfos);
+            $this->syncFullSyncInTransaction($stats, $maxId, $depts, $users, $dismissed, $dimInfos, $leaveRecords);
             DB::commit();
         } catch (\Throwable $e) {
             DB::rollBack();
@@ -208,7 +216,7 @@ class DingtalkCallbackController extends ApiController
         return $stats;
     }
 
-    private function syncFullSyncInTransaction(array &$stats, int $maxId, array $depts, array $users, array $dismissed, array $dimInfos): void
+    private function syncFullSyncInTransaction(array &$stats, int $maxId, array $depts, array $users, array $dismissed, array $dimInfos, array $leaveRecords = []): void
     {
         $changedUserIds = [];
         $newOffboardUids = [];
@@ -243,7 +251,8 @@ class DingtalkCallbackController extends ApiController
         foreach ($existing as $row) {
             $uid = $row->dingtalk_userid;
             if (!isset($dtUserMap[$uid]) && isset($dismissed[$uid]) && $row->status !== '离职') {
-                $realDate = $dimInfos[$uid]['last_work_date'] ?? null;
+                $realDate = ($dimInfos[$uid]['last_work_date'] ?? null)
+                    ?: ($leaveRecords[(string) $uid]['leave_time'] ?? null);
                 $upd = [
                     'status' => '离职',
                     'resign_date' => $realDate,
@@ -271,8 +280,9 @@ class DingtalkCallbackController extends ApiController
             if (isset($existingUids[$uid]) || isset($dtUserMap[$uid])) continue;
             $maxId++;
             $info = $dimInfos[$uid] ?? [];
-            $realName = $info['name'] ?? '';
-            $realDate = $info['last_work_date'] ?? null;
+            $realName = ($info['name'] ?? '') ?: ($leaveRecords[(string) $uid]['name'] ?? '');
+            $realDate = ($info['last_work_date'] ?? null)
+                ?: ($leaveRecords[(string) $uid]['leave_time'] ?? null);
             [$proj, $deptPath, $orgLocalId] = $resolveDimDept($uid);
             DB::table('payroll_staff')->insert([
                 'legacy_id' => $maxId,
@@ -300,63 +310,51 @@ class DingtalkCallbackController extends ApiController
         // 自愈修复：历史上因详情接口报错落成「待同步」占位的离职行，
         // 详情接口恢复正常后，重跑同步即补全姓名/离职日期/项目归属
         foreach ($existing as $row) {
-            $uid = $row->dingtalk_userid;
-            if ($row->name !== '待同步' || !isset($dimInfos[$uid])) continue;
-            $info = $dimInfos[$uid];
+            $uid = (string) $row->dingtalk_userid;
+            $info = $dimInfos[$uid] ?? null;
+            $rec = $leaveRecords[$uid] ?? null;
+            if ($row->name !== '待同步' || (!$info && !$rec)) continue;
             $upd = ['updated_at' => now()];
-            if (($info['name'] ?? '') !== '') $upd['name'] = $info['name'];
-            if (!empty($info['last_work_date'])) $upd['resign_date'] = $info['last_work_date'];
-            [$proj, $deptPath, $orgLocalId] = $resolveDimDept($uid);
-            if ($proj !== '未分配项目') {
-                $upd['project_name'] = $proj;
-                if ($deptPath) $upd['dept_path'] = $deptPath;
-                if ($orgLocalId) $upd['org_id'] = $orgLocalId;
+            $nm = ($info['name'] ?? '') ?: ($rec['name'] ?? '');
+            if ($nm !== '') $upd['name'] = $nm;
+            $realDate = ($info['last_work_date'] ?? null) ?: ($rec['leave_time'] ?? null);
+            if ($realDate) $upd['resign_date'] = $realDate;
+            if (!empty($rec['mobile'])) {
+                $dataRow = DB::table('payroll_staff')->where('id', $row->id)->first(['data']);
+                $dataArr = json_decode($dataRow->data ?? '{}', true) ?: [];
+                $dataArr['phone'] = $rec['mobile'];
+                $upd['data'] = json_encode($dataArr, JSON_UNESCAPED_UNICODE);
             }
-            DB::table('payroll_staff')->where('id', $row->id)->update($upd);
-            $stats['repair'] = ($stats['repair'] ?? 0) + 1;
-        }
-
-        // empLeaveRecords 兜底：dimissionInfos 查不到的离职人员（管理员删除/注销），
-        // 走通讯录 empLeaveRecords 接口补全姓名+离职日期+手机号
-        $stillPending = DB::table('payroll_staff')
-            ->where('name', '待同步')->where('deleted', false)
-            ->whereNotNull('dingtalk_userid')->where('dingtalk_userid', '!=', '')
-            ->pluck('dingtalk_userid')->toArray();
-        if (!empty($stillPending)) {
-            // empLeaveRecords 的 startTime 距今不能超过 365 天（钉钉限制）
-            // 从 365 天前开始拉取全量记录，用 uid 集合做命中过滤
-            $pendingSet = array_flip($stillPending);
-            $leaveRecords = [];
-            // 从 365 天前开始，一次拉全量（分页 maxResults=50）
-            $startIso = now()->subDays(360)->format('Y-m-d\T00:00:00\Z');
-            $records = $this->dt->getLeaveRecords($startIso);
-            foreach ($records as $uid => $rec) {
-                if (isset($pendingSet[$uid])) {
-                    $leaveRecords[$uid] = $rec;
-                }
-            }
-            foreach ($stillPending as $uid) {
-                if (!isset($leaveRecords[$uid])) continue;
-                $rec = $leaveRecords[$uid];
-                $upd = ['updated_at' => now()];
-                if ($rec['name']) $upd['name'] = $rec['name'];
-                if ($rec['leave_time']) $upd['resign_date'] = $rec['leave_time'];
-                // 手机号写入 data JSON
-                if ($rec['mobile']) {
-                    $row = DB::table('payroll_staff')->where('dingtalk_userid', $uid)->first(['id', 'data']);
-                    $dataArr = json_decode($row->data ?? '{}', true) ?: [];
-                    $dataArr['phone'] = $rec['mobile'];
-                    $upd['data'] = json_encode($dataArr, JSON_UNESCAPED_UNICODE);
-                }
+            if ($info) {
                 [$proj, $deptPath, $orgLocalId] = $resolveDimDept($uid);
                 if ($proj !== '未分配项目') {
                     $upd['project_name'] = $proj;
                     if ($deptPath) $upd['dept_path'] = $deptPath;
                     if ($orgLocalId) $upd['org_id'] = $orgLocalId;
                 }
-                DB::table('payroll_staff')->where('dingtalk_userid', $uid)->where('deleted', false)->update($upd);
-                $stats['leave_repair'] = ($stats['leave_repair'] ?? 0) + 1;
             }
+            DB::table('payroll_staff')->where('id', $row->id)->update($upd);
+            $stats['repair'] = ($stats['repair'] ?? 0) + 1;
+        }
+
+        // 离职日期回填：所有「离职但缺离职日期」的档案（不限于“待同步”占位行），
+        // 用 empLeaveRecords（近 360 天，钉钉接口限制）补全；dimissionInfos 的 lastWorkDay 优先
+        $missingResign = DB::table('payroll_staff')
+            ->where('deleted', false)->where('status', '离职')
+            ->where(function ($q) {
+                $q->whereNull('resign_date')->orWhere('resign_date', '');
+            })
+            ->whereNotNull('dingtalk_userid')->where('dingtalk_userid', '!=', '')
+            ->get(['id', 'dingtalk_userid', 'name']);
+        foreach ($missingResign as $row) {
+            $uid = (string) $row->dingtalk_userid;
+            $rec = $leaveRecords[$uid] ?? null;
+            $date = ($dimInfos[$uid]['last_work_date'] ?? null) ?: ($rec['leave_time'] ?? null);
+            if (!$date) continue;
+            $upd = ['resign_date' => $date, 'updated_at' => now()];
+            if ((string) $row->name === '待同步' && !empty($rec['name'])) $upd['name'] = $rec['name'];
+            DB::table('payroll_staff')->where('id', $row->id)->update($upd);
+            $stats['leave_repair'] = ($stats['leave_repair'] ?? 0) + 1;
         }
 
         // 花名册批次覆盖全体（含离职）：钉钉花名册对离职早期人员仍保留完整字段

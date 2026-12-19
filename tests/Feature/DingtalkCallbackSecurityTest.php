@@ -33,7 +33,7 @@ class DingtalkCallbackSecurityTest extends TestCase
         $this->dt = $this->getMockBuilder(DingtalkService::class)
             ->disableOriginalConstructor()
             ->onlyMethods(['getConfig', 'getUserDetail', 'getAllDepartments', 'getAllUsers',
-                           'getDismissedUsers', 'getDismissedUserInfos', 'getRosterData', 'getDeptPath'])
+                           'getDismissedUsers', 'getDismissedUserInfos', 'getLeaveRecords', 'getRosterData', 'getDeptPath'])
             ->getMock();
         $this->app->instance(DingtalkService::class, $this->dt);
         Cache::forget('dingtalk_depts_tree');

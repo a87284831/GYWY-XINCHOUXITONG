@@ -27,7 +27,7 @@ class RosterSalaryGuardTest extends TestCase
         $this->dt = $this->getMockBuilder(DingtalkService::class)
             ->disableOriginalConstructor()
             ->onlyMethods(['getConfig', 'getAllDepartments', 'getAllUsers',
-                           'getDismissedUsers', 'getDismissedUserInfos', 'getRosterData', 'getDeptPath'])
+                           'getDismissedUsers', 'getDismissedUserInfos', 'getLeaveRecords', 'getRosterData', 'getDeptPath'])
             ->getMock();
         $this->app->instance(DingtalkService::class, $this->dt);
         Cache::forget('dingtalk_depts_tree');
@@ -61,6 +61,7 @@ class RosterSalaryGuardTest extends TestCase
         ]);
         $this->dt->method('getDismissedUsers')->willReturn([]);
         $this->dt->method('getDismissedUserInfos')->willReturn([]);
+        $this->dt->method('getLeaveRecords')->willReturn([]);
         $this->dt->method('getRosterData')->willReturn($rosterReturn);
     }
 

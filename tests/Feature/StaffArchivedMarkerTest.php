@@ -62,7 +62,7 @@ class StaffArchivedMarkerTest extends TestCase
         $dt = $this->getMockBuilder(DingtalkService::class)
             ->disableOriginalConstructor()
             ->onlyMethods(['getConfig', 'getAllDepartments', 'getAllUsers',
-                           'getDismissedUsers', 'getDismissedUserInfos', 'getRosterData', 'getDeptPath'])
+                           'getDismissedUsers', 'getDismissedUserInfos', 'getLeaveRecords', 'getRosterData', 'getDeptPath'])
             ->getMock();
         $dt->method('getAllDepartments')->willReturn($depts ?? [
             1 => ['name' => '万城服务', 'parent_id' => 0, 'level' => 1],
@@ -74,6 +74,7 @@ class StaffArchivedMarkerTest extends TestCase
         ]);
         $dt->method('getDismissedUsers')->willReturn([]);
         $dt->method('getDismissedUserInfos')->willReturn([]);
+        $dt->method('getLeaveRecords')->willReturn([]);
         $dt->method('getRosterData')->willReturn(['u1' => ['岗位职级' => $level]]);
         $this->app->instance(DingtalkService::class, $dt);
     }

@@ -428,15 +428,20 @@ class DingtalkService
             foreach ($res['records'] ?? [] as $rec) {
                 $uid = $rec['userId'] ?? '';
                 if (!$uid) continue;
-                $lt = $rec['leaveTime'] ?? '';
-                // leaveTime 是 UTC ISO，转 PRC 日期
-                try {
-                    $d = new \DateTime($lt, new \DateTimeZone('Asia/Shanghai'));
-                    $date = $d->format('Y-m-d');
-                } catch (\Throwable) {
-                    $date = substr($lt, 0, 10);
+                $lt = trim((string) ($rec['leaveTime'] ?? ''));
+                // leaveTime 是 UTC ISO：必须先建对象再切 Asia/Shanghai（@/Z 会忽略构造时区），
+                // 否则北京时间凌晨离职会被算成前一天；空值不得用当前时间兜底
+                $date = '';
+                if ($lt !== '') {
+                    try {
+                        $d = new \DateTime($lt, new \DateTimeZone('UTC'));
+                        $d->setTimezone(new \DateTimeZone('Asia/Shanghai'));
+                        $date = $d->format('Y-m-d');
+                    } catch (\Throwable) {
+                        $date = substr($lt, 0, 10);
+                    }
                 }
-                $out[$uid] = [
+                $out[(string) $uid] = [
                     'name' => $rec['name'] ?? '',
                     'leave_time' => $date,
                     'mobile' => $rec['mobile'] ?? '',
