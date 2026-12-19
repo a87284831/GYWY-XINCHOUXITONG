@@ -1758,6 +1758,12 @@ class PayrollCalculator
         }
         usort($history, fn($a, $b) => strcmp((string)($a['effective_date'] ?? ''), (string)($b['effective_date'] ?? '')));
         $days = (int)date('t', strtotime($ym . '-01'));
+        $planned = $data['planned_regular_date'] ?? null;
+        $regular = StaffStatus::effectiveRegularDate(
+            isset($data['regular_date']) ? (string)$data['regular_date'] : (isset($person->regular_date) ? (string)$person->regular_date : null),
+            isset($person->hire_date) ? (string)$person->hire_date : null,
+            $planned !== null ? (string)$planned : null
+        );
         $daily = [];
         for ($d = 1; $d <= $days; $d++) {
             $date = sprintf('%s-%02d', $ym, $d);
@@ -1767,12 +1773,10 @@ class PayrollCalculator
                     $current = ['fixed' => (float)($e['fixed_monthly'] ?? 0), 'base' => (float)($e['base_salary'] ?? 0)];
                 }
             }
-            $regular = $data['regular_date'] ?? $person->regular_date;
             // 试用期两档优先：实际转正日 → 预计转正日（data.planned_regular_date，不看 status）
             // → 再按 status 兜底，见 StaffStatus::isProbationOnDate
-            $planned = $data['planned_regular_date'] ?? null;
             $current['probation'] = StaffStatus::isProbationOnDate(
-                $regular ? (string)$regular : null,
+                $regular,
                 $planned !== null ? (string)$planned : null,
                 (string)($person->status ?? ''),
                 $date
@@ -1796,11 +1800,15 @@ class PayrollCalculator
     private function isProbationAllMonth(object $person, string $ym): bool
     {
         $data = $this->jsonValue($person->data) ?: [];
-        $regular = $data['regular_date'] ?? $person->regular_date;
         $planned = $data['planned_regular_date'] ?? null;
+        $regular = StaffStatus::effectiveRegularDate(
+            isset($data['regular_date']) ? (string)$data['regular_date'] : (isset($person->regular_date) ? (string)$person->regular_date : null),
+            isset($person->hire_date) ? (string)$person->hire_date : null,
+            $planned !== null ? (string)$planned : null
+        );
         $lastDay = date('Y-m-t', strtotime($ym . '-01'));
         return StaffStatus::isProbationOnDate(
-            $regular ? (string)$regular : null,
+            $regular,
             $planned !== null ? (string)$planned : null,
             (string)($person->status ?? ''),
             $lastDay
@@ -1846,8 +1854,13 @@ class PayrollCalculator
     {
         // status 列已明确为离职（钉钉离职名单为权威）时一律按离职处理，即使未取到离职日期
         if (trim((string)($person->status ?? '')) === '离职') return '离职';
-        $regular = $data['regular_date'] ?? $person->regular_date;
-        $status = StaffStatus::derive($person->resign_date ?? null, $regular, StaffStatus::monthEnd($ym));
+        $planned = $data['planned_regular_date'] ?? null;
+        $regular = StaffStatus::effectiveRegularDate(
+            isset($data['regular_date']) ? (string)$data['regular_date'] : (isset($person->regular_date) ? (string)$person->regular_date : null),
+            isset($person->hire_date) ? (string)$person->hire_date : null,
+            $planned !== null ? (string)$planned : null
+        );
+        $status = StaffStatus::derive($person->resign_date ?? null, $regular, StaffStatus::monthEnd($ym), $planned !== null ? (string)$planned : null);
         if (!$regular && (string)($person->status ?? '') === '试用' && empty($person->resign_date)) {
             $status = '试用';
         }
@@ -2065,9 +2078,13 @@ class PayrollCalculator
         $to = ($resign !== '' && $resign < $mEnd) ? strtotime($resign) : strtotime($mEnd);
         if ($to < $from) return [0.0, 0.0];
         $data = $this->jsonValue($person->data ?? null) ?: [];
-        // 实际转正日取数顺序与 salarySegments 一致：先 data.regular_date，再数据库列
-        $regular = $data['regular_date'] ?? $person->regular_date;
+        // 实际转正日取数顺序与 salarySegments 一致：先 data.regular_date，再数据库列；早于入职日的残留值按无效处理
         $planned = $data['planned_regular_date'] ?? null;
+        $regular = StaffStatus::effectiveRegularDate(
+            isset($data['regular_date']) ? (string)$data['regular_date'] : (isset($person->regular_date) ? (string)$person->regular_date : null),
+            $hire !== '' ? $hire : null,
+            $planned !== null ? (string)$planned : null
+        );
         $status = (string)($person->status ?? '');
         $employed = 0;
         $probation = 0;

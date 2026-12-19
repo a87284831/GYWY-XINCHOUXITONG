@@ -186,4 +186,57 @@ class RosterFieldMappingTest extends TestCase
         $this->assertSame('2026-09-29', (string) $row->hire_date);
         $this->assertSame('离职', $row->status);
     }
+
+    public function test_stale_actual_regular_date_before_hire_is_cleared_fallback_to_planned(): void
+    {
+        // 柴爱宇型：再入职后档案残留上一段任职的实际转正日 2023-10-09（早于入职 2026-10-28），
+        // 钉钉花名册实际转正日期为空、有计划转正日 2026-11-28 → 清掉残留实际转正日，走计划转正日
+        $id = $this->seedActiveStaff('u1', [
+            'hire_date' => '2026-10-28', 'regular_date' => '2023-10-09', 'status' => '正式',
+        ]);
+        $this->mockSyncBase(['u1' => [
+            '入职时间' => '2026-10-28', '计划转正日期' => '2026-11-28',
+        ]]);
+
+        $this->runSync();
+
+        $row = DB::table('payroll_staff')->where('id', $id)->first(['regular_date', 'data']);
+        $this->assertNull($row->regular_date);
+        $data = json_decode((string) $row->data, true) ?: [];
+        $this->assertSame('2026-11-28', $data['planned_regular_date'] ?? null);
+    }
+
+    public function test_roster_invalid_actual_regular_date_ignored_and_cleared(): void
+    {
+        // 钉钉花名册实际转正日早于入职日（刘宗云/刘振凤 9-29 vs 入职 9-30）：忽略脏值，有计划的走计划日
+        $id = $this->seedActiveStaff('u1', [
+            'hire_date' => '2026-09-30', 'regular_date' => '2026-09-29', 'status' => '正式',
+        ]);
+        $this->mockSyncBase(['u1' => [
+            '入职时间' => '2026-09-30', '实际转正日期' => '2026-09-29', '计划转正日期' => '2026-09-30',
+        ]]);
+
+        $this->runSync();
+
+        $row = DB::table('payroll_staff')->where('id', $id)->first(['regular_date', 'data']);
+        $this->assertNull($row->regular_date);
+        $data = json_decode((string) $row->data, true) ?: [];
+        $this->assertSame('2026-09-30', $data['planned_regular_date'] ?? null);
+    }
+
+    public function test_invalid_actual_regular_date_without_planned_falls_back_to_hire_date(): void
+    {
+        // 聂凤传型：无计划转正日、实际转正日早于入职一天 → 按入职日兜底，避免被永久判试用
+        $id = $this->seedActiveStaff('u1', [
+            'hire_date' => '2024-11-09', 'regular_date' => '2024-11-08', 'status' => '正式',
+        ]);
+        $this->mockSyncBase(['u1' => [
+            '入职时间' => '2024-11-09', '实际转正日期' => '2024-11-08',
+        ]]);
+
+        $this->runSync();
+
+        $row = DB::table('payroll_staff')->where('id', $id)->first(['regular_date']);
+        $this->assertSame('2024-11-09', substr((string) $row->regular_date, 0, 10));
+    }
 }

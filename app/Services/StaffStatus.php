@@ -55,6 +55,20 @@ class StaffStatus
         return true;
     }
 
+    /**
+     * 清洗实际转正日期：早于入职日期视为历史残留脏数据（如再入职人员保留上一段任职的转正日）。
+     * - 有计划转正日期：返回 null，让调用方回退到计划转正日期；
+     * - 无计划转正日期：按入职日期兜底，避免被永久判为试用。
+     */
+    public static function effectiveRegularDate(?string $regularDate, ?string $hireDate, ?string $plannedRegularDate = null): ?string
+    {
+        $regular = self::norm($regularDate);
+        if ($regular === null) return null;
+        $hire = self::norm($hireDate);
+        if ($hire === null || $regular >= $hire) return $regular;
+        return self::norm($plannedRegularDate) !== null ? null : $hire;
+    }
+
     private static function norm(?string $d): ?string
     {
         $d = trim((string)($d ?? ''));

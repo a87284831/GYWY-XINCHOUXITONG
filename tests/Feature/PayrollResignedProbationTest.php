@@ -63,7 +63,7 @@ class PayrollResignedProbationTest extends TestCase
         return $d;
     }
 
-    private function seedStaff(int $id, string $name, string $status, ?string $planned, array $days): array
+    private function seedStaff(int $id, string $name, string $status, ?string $planned, array $days, ?string $regular = null, string $hire = '2026-07-29'): array
     {
         $data = [
             'salary_history' => [[
@@ -76,7 +76,7 @@ class PayrollResignedProbationTest extends TestCase
         DB::table('payroll_staff')->insert([
             'legacy_id' => $id, 'name' => $name, 'project_name' => '测试项目', 'position' => '测试岗',
             'status' => $status, 'fixed_monthly' => 10000, 'base_salary' => 8000,
-            'hire_date' => '2026-07-29', 'regular_date' => null, 'resign_date' => null,
+            'hire_date' => $hire, 'regular_date' => $regular, 'resign_date' => null,
             'deleted' => false, 'person_type' => 'staff',
             'data' => json_encode($data, JSON_UNESCAPED_UNICODE),
             'created_at' => now(), 'updated_at' => now(),
@@ -117,6 +117,29 @@ class PayrollResignedProbationTest extends TestCase
         $r = $this->seedStaff(2, '离职正式', '离职', '2026-07-15', $this->threeDays());
 
         $this->assertEqualsWithDelta(2000.0, $r['perf_pay'], 0.02);
+    }
+
+    public function test_stale_actual_regular_date_before_hire_falls_back_to_planned(): void
+    {
+        $this->seedRules();
+        // 柴爱宇型：入职 2026-07-29，残留实际转正日 2023-10-09（早于入职），计划转正日 2026-08-29。
+        // 应忽略残留实际转正日，按计划转正日切分：8 月 1-3 日出勤仍在试用段 → 不发绩效（旧逻辑会算整月 2000）
+        $r = $this->seedStaff(3, '残留转正日', '正式', '2026-08-29', $this->threeDays(), '2023-10-09');
+
+        $this->assertEqualsWithDelta(0.0, $r['perf_pay'], 0.02);
+        $this->assertSame(0.0, (float) ($r['perf_att'] ?? 0));
+    }
+
+    public function test_effective_regular_date_helper_cases(): void
+    {
+        // 早于入职且有计划转正日 → null（回退计划日）
+        $this->assertNull(\App\Services\StaffStatus::effectiveRegularDate('2023-10-09', '2026-10-28', '2026-11-28'));
+        $this->assertNull(\App\Services\StaffStatus::effectiveRegularDate('2026-09-29', '2026-09-30', '2026-09-30'));
+        // 早于入职但无计划转正日 → 按入职日兜底
+        $this->assertSame('2024-11-09', \App\Services\StaffStatus::effectiveRegularDate('2024-11-08', '2024-11-09', null));
+        // 正常实际转正日保留
+        $this->assertSame('2026-11-28', \App\Services\StaffStatus::effectiveRegularDate('2026-11-28', '2026-10-28', '2026-11-28'));
+        $this->assertNull(\App\Services\StaffStatus::effectiveRegularDate(null, '2026-10-28', '2026-11-28'));
     }
 
     public function test_resigned_without_any_regular_date_is_probation_no_performance(): void

@@ -465,11 +465,17 @@ class DingtalkCallbackController extends ApiController
                 foreach ($rows as $r) {
                     if ((string) $r->status === '离职' && empty($r->resign_date)) continue;
                     $data = json_decode($r->data ?? '{}', true) ?: [];
+                    $planned = $data['planned_regular_date'] ?? null;
+                    $regular = \App\Services\StaffStatus::effectiveRegularDate(
+                        $r->regular_date,
+                        $r->hire_date ?? null,
+                        $planned !== null ? (string)$planned : null
+                    );
                     $derived = \App\Services\StaffStatus::derive(
                         $r->resign_date,
-                        $r->regular_date,
+                        $regular,
                         $today,
-                        $data['planned_regular_date'] ?? null
+                        $planned
                     );
                     if ((string) $r->status === $derived) continue;
                     DB::table('payroll_staff')->where('id', $r->id)->update([
@@ -738,14 +744,14 @@ class DingtalkCallbackController extends ApiController
         ];
 
         $systemMap = [
-            '职位' => 'position', '实际转正日期' => 'regular_date', '入职时间' => 'hire_date',
+            '职位' => 'position', '入职时间' => 'hire_date',
             '离职日期' => 'resign_date',
         ];
 
         // 薪资列单独处理：钉钉侧可能返回布尔/文本等非数值（2026-10-04 线上 fixed_monthly='true' 事故），
         // 必须入口归一化——坏值跳过不写（保留本地原值），不能让 SQL 1366 炸掉整批同步。
         $dataUpdate = [];
-        $staffRow = DB::table('payroll_staff')->where('id', $dbId)->first(['fixed_monthly', 'base_salary', 'hire_date', 'data', 'name']);
+        $staffRow = DB::table('payroll_staff')->where('id', $dbId)->first(['fixed_monthly', 'base_salary', 'hire_date', 'regular_date', 'data', 'name']);
         $oldFixed = (float)($staffRow->fixed_monthly ?? 0);
         $oldBase = (float)($staffRow->base_salary ?? 0);
         $salaryChanged = false;
@@ -813,6 +819,34 @@ class DingtalkCallbackController extends ApiController
             }
         }
 
+        // 实际转正日期清洗：早于入职日期视为历史残留脏数据（再入职人员保留上一段任职转正日），
+        // 有计划转正日则清掉实际转正日回落计划转正日；无计划转正日则按入职日兜底。
+        $hireForRegular = self::parseRosterDate($fields['入职时间'] ?? null);
+        if ($hireForRegular === null && !empty($staffRow->hire_date)) {
+            $hireForRegular = substr((string) $staffRow->hire_date, 0, 10);
+        }
+        $existingDataForRegular = json_decode((string) ($staffRow->data ?? ''), true) ?: [];
+        $plannedForRegular = !empty($fields['计划转正日期'])
+            ? $fields['计划转正日期']
+            : ($existingDataForRegular['planned_regular_date'] ?? null);
+        $rawActualRegular = !empty($fields['实际转正日期'])
+            ? (string) $fields['实际转正日期']
+            : (string) ($staffRow->regular_date ?? '');
+        $effectiveRegular = null;
+        if ($rawActualRegular !== '') {
+            $effectiveRegular = \App\Services\StaffStatus::effectiveRegularDate(
+                $rawActualRegular,
+                $hireForRegular,
+                $plannedForRegular !== null ? (string) $plannedForRegular : null
+            );
+            $storedRegular = (string) ($staffRow->regular_date ?? '');
+            if ($effectiveRegular === null) {
+                if ($storedRegular !== '') $systemUpdate['regular_date'] = null;
+            } elseif ($storedRegular !== $effectiveRegular) {
+                $systemUpdate['regular_date'] = $effectiveRegular;
+            }
+        }
+
         // 历史“待同步”占位行：花名册返回了「姓名」但不在 systemMap 时也补全姓名，
         // 避免早期离职人员因 dimInfos/离职记录都查不到而永久显示待同步
         if (($staffRow->name ?? '') === '待同步' && !empty($fields['姓名'])) {
@@ -830,11 +864,11 @@ class DingtalkCallbackController extends ApiController
 
         // 人员状态一律由系统按日期派生（2026-12-14 口径），不再读取钉钉「员工状态」字段：
         // 有实际转正日→按实际；否则按预计转正日；两者都没有→试用。见 syncDerivedStatusAfterSync()。
-        if (!empty($fields['实际转正日期'])) {
+        if (!empty($fields['实际转正日期']) && $effectiveRegular !== null) {
             // 仅作即时提示，最终以同步末尾的统一派生为准
             $systemUpdate['status'] = \App\Services\StaffStatus::derive(
                 $systemUpdate['resign_date'] ?? null,
-                $fields['实际转正日期'],
+                $effectiveRegular,
                 date('Y-m-d'),
                 $fields['计划转正日期'] ?? null
             );
@@ -948,13 +982,19 @@ class DingtalkCallbackController extends ApiController
 
         $existing = DB::table('payroll_staff')
             ->where('dingtalk_userid', $userId)->where('deleted', false)
-            ->first(['id', 'status', 'regular_date', 'resign_date', 'data']);
+            ->first(['id', 'status', 'regular_date', 'resign_date', 'hire_date', 'data']);
 
         // 状态一律由系统按日期派生（2026-12-14 口径），不取钉钉「员工状态」字段；
         // 花名册缺值时回退档案现值，避免字段缺失被误判成试用。
-        $actualRegular = $rosterFields['实际转正日期'] ?? ($existing->regular_date ?? null);
         $plannedRegular = $rosterFields['计划转正日期']
             ?? ((json_decode($existing->data ?? '{}', true) ?: [])['planned_regular_date'] ?? null);
+        $hireForRegular = self::parseRosterDate($rosterFields['入职时间'] ?? null)
+            ?? ($existing->hire_date ?? null);
+        $actualRegular = \App\Services\StaffStatus::effectiveRegularDate(
+            $rosterFields['实际转正日期'] ?? ($existing->regular_date ?? null),
+            $hireForRegular,
+            $plannedRegular !== null ? (string) $plannedRegular : null
+        );
         $status = \App\Services\StaffStatus::derive(
             $rosterFields['离职日期'] ?? ($existing->resign_date ?? null),
             $actualRegular,
