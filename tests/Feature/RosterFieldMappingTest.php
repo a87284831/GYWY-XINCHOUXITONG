@@ -158,6 +158,34 @@ class RosterFieldMappingTest extends TestCase
         $this->assertSame('2026-10-29', $data['planned_regular_date'] ?? null);
     }
 
+    public function test_planned_regular_date_is_recomputed_by_calendar_month(): void
+    {
+        // 孔庆爱：10-29 入职、试用期 1个月，钉钉计划转正日给 11-28（少一天），系统应按自然月算 11-29
+        $id = $this->seedActiveStaff('u1', ['status' => '正式', 'hire_date' => '2026-10-29']);
+        $this->mockSyncBase(['u1' => [
+            '入职时间' => '2026-10-29', '试用期' => '1个月', '计划转正日期' => '2026-11-28',
+        ]]);
+
+        $this->runSync();
+
+        $data = json_decode((string) DB::table('payroll_staff')->where('id', $id)->value('data'), true);
+        $this->assertSame('2026-11-29', $data['planned_regular_date'] ?? null);
+        $this->assertSame('1个月', $data['probation_period'] ?? null);
+    }
+
+    public function test_planned_regular_date_calendar_helper_cases(): void
+    {
+        $c = \App\Http\Controllers\Api\DingtalkCallbackController::class;
+        $this->assertSame('2026-11-29', $c::plannedRegularFromPeriod('2026-10-29', '1个月'));
+        $this->assertSame('2026-11-24', $c::plannedRegularFromPeriod('2026-10-24', '1个月'));
+        $this->assertSame('2026-12-17', $c::plannedRegularFromPeriod('2026-11-17', '1个月'));
+        $this->assertSame('2026-02-28', $c::plannedRegularFromPeriod('2026-01-31', '1个月'));
+        $this->assertSame('2026-07-01', $c::plannedRegularFromPeriod('2026-04-01', '3个月'));
+        $this->assertSame('2026-11-14', $c::plannedRegularFromPeriod('2026-10-30', '15天'));
+        $this->assertSame('2026-10-29', $c::plannedRegularFromPeriod('2026-10-29', '无试用期'));
+        $this->assertNull($c::plannedRegularFromPeriod('2026-10-29', ''));
+    }
+
     public function test_resigned_staff_removed_from_directory_still_gets_roster_refresh(): void
     {
         // 真实场景：DB 已标记离职、已移出钉钉在职目录、非本轮新离职（测试人员 2026-10-03）。

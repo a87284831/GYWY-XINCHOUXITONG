@@ -596,6 +596,37 @@ class DingtalkCallbackController extends ApiController
      * 坑：`new DateTime('@' . $ts, $tz)` 的时区参数会被忽略（@ 时间戳强制 UTC），
      * 必须建对象后再 setTimezone，否则北京时间 12-01 00:00（= 11-30 16:00 UTC）会被转成 11-30，日期整体早一天。
      */
+    /**
+     * 按「入职日期 + 试用期」计算自然月口径的计划转正日期。
+     * 钉钉花名册「计划转正日期」对部分“N个月”会少算 1 天（10-29 返回 11-28），
+     * 而公司口径是当日转正（入职 10-29 + 1个月 = 11-29 当天算正式）。
+     * 支持「1个月/3个月/6个月」「15天」「无试用期」；无法识别返回 null（调用方保留钉钉原值）。
+     */
+    public static function plannedRegularFromPeriod(string $hireDate, string $period): ?string
+    {
+        $hire = self::parseRosterDate($hireDate);
+        if ($hire === null) return null;
+        $period = trim($period);
+        if ($period === '') return null;
+        if (mb_strpos($period, '无') !== false) return $hire;
+
+        if (preg_match('/(\d+)\s*个?月/u', $period, $m)) {
+            $months = (int) $m[1];
+            if ($months <= 0) return $hire;
+            [$y, $mo, $d] = array_map('intval', explode('-', $hire));
+            $total = $y * 12 + ($mo - 1) + $months;
+            $ny = intdiv($total, 12);
+            $nm = $total % 12 + 1;
+            $nd = min($d, cal_days_in_month(CAL_GREGORIAN, $nm, $ny));
+            return sprintf('%04d-%02d-%02d', $ny, $nm, $nd);
+        }
+        if (preg_match('/(\d+)\s*[天日]/u', $period, $m)) {
+            $days = (int) $m[1];
+            return $days > 0 ? date('Y-m-d', strtotime($hire . " +{$days} days")) : $hire;
+        }
+        return null;
+    }
+
     public static function toShanghaiDate(string $raw): ?string
     {
         $v = trim($raw);
@@ -735,6 +766,8 @@ class DingtalkCallbackController extends ApiController
             '毕业时间' => 'grad_date', '资格证书' => 'certificate',
             // 计划转正日期：员工离职后仍保留，是无实际转正日期离职人员绩效试用期判定的兜底信号
             '计划转正日期' => 'planned_regular_date',
+            // 试用期（如「1个月」「3个月」「无试用期」）：用于按自然月修正钉钉计划转正日
+            '试用期' => 'probation_period',
         ];
 
         $systemMap = [
@@ -797,6 +830,19 @@ class DingtalkCallbackController extends ApiController
             }
         }
 
+        // 钉钉花名册「计划转正日期」对部分“N个月”试用期会少算 1 天（如 10-29 入职返回 11-28），
+        // 按「入职时间 + 试用期」自然月重算（10-29 + 1个月 = 11-29），无试用期/解析失败时保留钉钉原值
+        $hireForPlan = self::parseRosterDate($fields['入职时间'] ?? null);
+        if ($hireForPlan === null && !empty($staffRow->hire_date)) {
+            $hireForPlan = substr((string) $staffRow->hire_date, 0, 10);
+        }
+        if ($hireForPlan !== null && !empty($fields['试用期'])) {
+            $calPlan = self::plannedRegularFromPeriod($hireForPlan, (string) $fields['试用期']);
+            if ($calPlan !== null) {
+                $dataUpdate['planned_regular_date'] = $calPlan;
+            }
+        }
+
         if ($dataUpdate) {
             $row = DB::table('payroll_staff')->where('id', $dbId)->first(['data']);
             $existing = json_decode($row->data ?? '{}', true) ?: [];
@@ -836,7 +882,7 @@ class DingtalkCallbackController extends ApiController
                 $systemUpdate['resign_date'] ?? null,
                 $fields['实际转正日期'],
                 date('Y-m-d'),
-                $fields['计划转正日期'] ?? null
+                $dataUpdate['planned_regular_date'] ?? ($fields['计划转正日期'] ?? null)
             );
         }
 
@@ -953,7 +999,12 @@ class DingtalkCallbackController extends ApiController
         // 状态一律由系统按日期派生（2026-12-14 口径），不取钉钉「员工状态」字段；
         // 花名册缺值时回退档案现值，避免字段缺失被误判成试用。
         $actualRegular = $rosterFields['实际转正日期'] ?? ($existing->regular_date ?? null);
-        $plannedRegular = $rosterFields['计划转正日期']
+        $hireForPlan = self::parseRosterDate($rosterFields['入职时间'] ?? null);
+        $calPlan = ($hireForPlan !== null && !empty($rosterFields['试用期']))
+            ? self::plannedRegularFromPeriod($hireForPlan, (string) $rosterFields['试用期'])
+            : null;
+        $plannedRegular = $calPlan
+            ?? $rosterFields['计划转正日期']
             ?? ((json_decode($existing->data ?? '{}', true) ?: [])['planned_regular_date'] ?? null);
         $status = \App\Services\StaffStatus::derive(
             $rosterFields['离职日期'] ?? ($existing->resign_date ?? null),
