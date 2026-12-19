@@ -40,7 +40,7 @@ class AdminController extends ApiController
         foreach (DB::table('legacy_json_snapshots')->get() as $snapshot) $zip->addFromString($snapshot->file_name, json_encode($this->jsonValue($snapshot->payload), JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
         // 2. MySQL 业务表（新增，修复"备份不覆盖业务表"缺口）
         foreach (['payroll_staff', 'payroll_projects', 'payroll_roles', 'payroll_accounts',
-                     'payroll_attendance', 'payroll_results', 'payroll_budgets', 'payroll_salary_adjustments',
+                     'payroll_attendance', 'payroll_attendance_attachments', 'payroll_results', 'payroll_budgets', 'payroll_salary_adjustments',
                      'maintenance_partners', 'maintenance_contracts', 'performance_plans',
                      'org_nodes', 'org_transfer_logs'] as $table) {
             try {
@@ -49,6 +49,20 @@ class AdminController extends ApiController
             } catch (\Throwable $e) {
                 // 表可能不存在（如未迁移），跳过
             }
+        }
+        // 2.1 考勤证明附件图片文件（私有存储；与 payroll_attendance_attachments.json 一并留档）
+        try {
+            $base = \App\Services\AttendanceAttachmentService::baseDir();
+            if (is_dir($base)) {
+                $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($base, \FilesystemIterator::SKIP_DOTS));
+                foreach ($it as $file) {
+                    if (!$file->isFile()) continue;
+                    $rel = str_replace('\\', '/', substr($file->getPathname(), strlen($base) + 1));
+                    $zip->addFile($file->getPathname(), 'attendance_attachments/' . $rel);
+                }
+            }
+        } catch (\Throwable $e) {
+            // 附件目录读取失败不影响主备份
         }
         // 3. 采购系统业务表（采购库默认在主库 payroll，与一键清除范围一致）
         $procTables = [
@@ -124,7 +138,7 @@ class AdminController extends ApiController
         }
 
         $tables = [
-            'payroll_staff', 'payroll_attendance', 'payroll_results', 'payroll_salary_adjustments',
+            'payroll_staff', 'payroll_attendance', 'payroll_attendance_attachments', 'payroll_results', 'payroll_salary_adjustments',
             'payroll_budgets', 'payroll_projects', 'performance_plans',
             'maintenance_partners', 'maintenance_contracts',
             'org_transfer_logs', 'app_messages',
@@ -158,6 +172,13 @@ class AdminController extends ApiController
         } catch (\Throwable $e) {
             $cleared['proc_purchase'] = 'ERR: ' . $e->getMessage();
         }
+        // 清理考勤证明附件图片文件（表记录已在上面随 $tables 清空）
+        try {
+            $base = \App\Services\AttendanceAttachmentService::baseDir();
+            if (is_dir($base)) $this->deleteDirectory($base);
+        } catch (\Throwable $e) {
+            $cleared['attachment_files'] = 'ERR: ' . $e->getMessage();
+        }
         // 账号与人员解绑（账号保留，人员已清空）
         DB::table('payroll_accounts')->update(['staff_id' => null]);
         // 清空操作日志
@@ -179,6 +200,21 @@ class AdminController extends ApiController
         }
         $this->logOp($request, '清除数据', '一键清除业务数据' . ($backupFile ? "（清除前已备份 {$backupFile}）" : ''));
         return response()->json(['ok' => true, 'backup' => $backupFile, 'cleared' => $cleared]);
+    }
+
+    /** 递归删除目录（一键清除考勤证明附件文件用） */
+    private function deleteDirectory(string $dir): void
+    {
+        if (!is_dir($dir)) return;
+        $it = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::CHILD_FIRST
+        );
+        foreach ($it as $file) {
+            if ($file->isDir()) @rmdir($file->getPathname());
+            else @unlink($file->getPathname());
+        }
+        @rmdir($dir);
     }
 
     public function downloadBackup(Request $request)

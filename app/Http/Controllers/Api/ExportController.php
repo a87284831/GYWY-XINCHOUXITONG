@@ -620,6 +620,9 @@ class ExportController extends ApiController
             }
             $this->fillNotesSheet($book, $ym, $detailSheetsForCheck, $grandTotalRow, $gGross, $extraGross);
         }
+        $attachProjects = collect($all)->merge($allMgrs)->merge($allCases)->merge($allHq)
+            ->pluck('project')->filter()->unique()->values()->all();
+        $this->appendAttendanceAttachmentsSheet($book, $ym, $attachProjects);
         $book->setActiveSheetIndex(0);
         $filename = ($digest ? '工资汇总导出_' : '工资全量数据包_') . $ym . '.xlsx';
         $this->logOp($request, '工资导出', "{$ym} 导出" . ($digest ? '工资汇总导出' : '工资全量数据包'));
@@ -848,9 +851,11 @@ class ExportController extends ApiController
             $book = new Spreadsheet();
             if ($formula) {
                 $this->fillSheetFormula($book->getActiveSheet(), $rows, $project . ' ' . $ym . '工资表', $ym);
+                $this->appendAttendanceAttachmentsSheet($book, $ym, [$project]);
                 $bytes = $this->xlsxBinary($book, true);
             } else {
                 $this->fillSheet($book->getActiveSheet(), $rows, $project . ' ' . $ym . '工资表');
+                $this->appendAttendanceAttachmentsSheet($book, $ym, [$project]);
                 $tmp = fopen('php://memory', 'w+b'); (new Xlsx($book))->save($tmp); rewind($tmp);
                 $bytes = stream_get_contents($tmp); fclose($tmp);
             }
@@ -2187,8 +2192,100 @@ class ExportController extends ApiController
         } else {
             $this->fillSheet($sheet, $rows, $title);
         }
+        $projects = [];
+        foreach ($rows as $r) {
+            $p = (string) ($r['project'] ?? '');
+            if ($p !== '') $projects[$p] = true;
+        }
+        $this->appendAttendanceAttachmentsSheet($book, $ym, array_keys($projects));
         $book->setActiveSheetIndex(0);
         return $this->xlsx($book, $filename, $formula);
+    }
+
+    /**
+     * 在工资导出工作簿末尾追加「考勤证明附件」Sheet（仅当月该项目存在图片附件时生成）：
+     * 每张图片占一行，左侧标注序号/项目/说明/文件名/上传人/上传时间，右侧嵌入缩略图；
+     * 图片来自考勤附件包（私有存储缩略图），缺失文件时保留文字记录不嵌入。
+     */
+    private function appendAttendanceAttachmentsSheet(Spreadsheet $book, string $ym, array $projects): void
+    {
+        $projects = array_values(array_unique(array_filter(array_map('strval', $projects), fn ($p) => $p !== '')));
+        if (!$projects) return;
+        try {
+            $items = DB::table(\App\Services\AttendanceAttachmentService::TABLE)
+                ->where('year_month', $ym)->whereIn('project_name', $projects)
+                ->orderBy('project_name')->orderBy('id')->get();
+        } catch (\Throwable $e) {
+            return; // 附件表尚未迁移时不阻断工资导出
+        }
+        if ($items->isEmpty()) return;
+
+        $sheet = $book->createSheet();
+        $sheet->setTitle('考勤证明附件');
+        $sheet->setShowGridlines(false);
+        $sheet->mergeCells('A1:G1');
+        $sheet->setCellValue('A1', "{$ym} 考勤证明附件（共 " . $items->count() . ' 张）');
+        $sheet->getStyle('A1')->getFont()->setName('微软雅黑')->setBold(true)->setSize(14);
+        $sheet->getStyle('A1')->getAlignment()->setHorizontal('center')->setVertical('center');
+        $sheet->getStyle('A1')->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('DDEBF7');
+        $sheet->getRowDimension(1)->setRowHeight(28);
+
+        $headers = ['序号', '项目', '说明', '文件名', '上传人', '上传时间', '图片'];
+        foreach ($headers as $i => $h) {
+            $col = Coordinate::stringFromColumnIndex($i + 1);
+            $sheet->setCellValue($col . '2', $h);
+            $st = $sheet->getStyle($col . '2');
+            $st->getFont()->setBold(true);
+            $st->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('DDEBF7');
+            $st->getAlignment()->setHorizontal('center')->setVertical('center');
+            $st->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN)->setColor(new Color('BFBFBF'));
+        }
+        $sheet->getRowDimension(2)->setRowHeight(22);
+
+        foreach (['A' => 6, 'B' => 16, 'C' => 38, 'D' => 28, 'E' => 14, 'F' => 20, 'G' => 48] as $col => $width) {
+            $sheet->getColumnDimension($col)->setWidth($width);
+        }
+
+        $rowNo = 3;
+        foreach ($items as $idx => $item) {
+            $sheet->setCellValue("A{$rowNo}", $idx + 1);
+            $sheet->setCellValueExplicit("B{$rowNo}", (string) $item->project_name, DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit("C{$rowNo}", (string) $item->note, DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit("D{$rowNo}", (string) $item->original_name, DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit("E{$rowNo}", (string) $item->uploader_name, DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit("F{$rowNo}", (string) $item->created_at, DataType::TYPE_STRING);
+            $sheet->getStyle("A{$rowNo}:G{$rowNo}")->getAlignment()->setVertical('top');
+            $sheet->getStyle("A{$rowNo}")->getAlignment()->setHorizontal('center');
+            $sheet->getStyle("C{$rowNo}:D{$rowNo}")->getAlignment()->setWrapText(true);
+            $sheet->getStyle("A{$rowNo}:G{$rowNo}")->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN)->setColor(new Color('BFBFBF'));
+            $sheet->getRowDimension($rowNo)->setRowHeight(165);
+
+            $path = \App\Services\AttendanceAttachmentService::filePath($item, true);
+            if ($path !== null) {
+                try {
+                    $size = @getimagesize($path);
+                    $w = (int) ($size[0] ?? 640);
+                    $h = (int) ($size[1] ?? 480);
+                    $scale = min(1.0, 320 / max(1, $w), 200 / max(1, $h));
+                    $dw = max(20, (int) round($w * $scale));
+                    $dh = max(20, (int) round($h * $scale));
+                    $drawing = new \PhpOffice\PhpSpreadsheet\Worksheet\Drawing();
+                    $drawing->setPath($path);
+                    $drawing->setCoordinates("G{$rowNo}");
+                    $drawing->setWidth($dw);
+                    $drawing->setHeight($dh);
+                    $drawing->setOffsetX(4);
+                    $drawing->setOffsetY(4);
+                    $drawing->setWorksheet($sheet);
+                } catch (\Throwable $e) {
+                    $sheet->setCellValueExplicit("G{$rowNo}", '（图片嵌入失败）', DataType::TYPE_STRING);
+                }
+            } else {
+                $sheet->setCellValueExplicit("G{$rowNo}", '（图片文件缺失）', DataType::TYPE_STRING);
+            }
+            $rowNo++;
+        }
+        $sheet->freezePane('A3');
     }
 
     private function xlsx(Spreadsheet $book, string $filename, bool $forceRecalc = false)

@@ -88,6 +88,7 @@
         </div>
       </template>
     </div>
+    <AttendanceAttachments v-if="!isVirtual" :ym="ui.month" :project="curProj" :reload-key="attReload" />
   </div>
 </template>
 
@@ -101,6 +102,7 @@ import { toast } from '@/utils/toast'
 import { VIRTUAL_ATT_GROUPS, isVirtualAttGroup, attProjectLabel, attBlockedAction, pickProjectStatus } from './attendanceGroups'
 import { buildAttendanceErrorNotice, buildAttendancePreviewNotice, buildAttendanceBusyNotice } from './attendanceNotice'
 import ResultNotice from './ResultNotice.vue'
+import AttendanceAttachments from './AttendanceAttachments.vue'
 import Icon from '@/components/Icon.vue'
 import EmptyState from '@/components/EmptyState.vue'
 
@@ -122,6 +124,7 @@ const view = ref({ rows: {}, stats: {}, meta: {}, depts: {} })
 const viewLoaded = ref(false)
 const viewErr = ref('')
 const attLocked = ref(false)
+const attReload = ref(0)
 const hlName = ref('')
 // 当月各项目考勤块状态（/api/attendance/status），控制查看/锁定/导出按钮的启用：
 // 所有项目与虚拟选项口径统一——无考勤块（未上传）时三按钮置灰，上传成功后放行
@@ -296,6 +299,7 @@ async function attLock() {
     toast(willLock ? '已锁定为最终版本' : '已解锁')
     await refreshStatus()
     attView()
+    attReload.value++
   } catch (e) { alert(e.message) }
 }
 
@@ -312,6 +316,7 @@ async function attDelete() {
     await refreshWarnings()
     viewLoaded.value = false
       view.value = { rows: {}, stats: {}, meta: {}, depts: {} }
+    attReload.value++
   } catch (e) { alert(e.message) }
 }
 

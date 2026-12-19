@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\AttendanceController;
+use App\Http\Controllers\Api\AttendanceAttachmentController;
 use App\Http\Controllers\Api\AdminController;
 use App\Http\Controllers\Api\BudgetController;
 use App\Http\Controllers\Api\DirectoryController;
@@ -89,6 +90,10 @@ Route::post('/attendance/upload', [AttendanceController::class, 'upload']);
 Route::post('/attendance/delete', [AttendanceController::class, 'delete']);
 Route::post('/attendance/lock', [AttendanceController::class, 'lock']);
 Route::get('/attendance/export', [AttendanceController::class, 'export']);
+Route::get('/attendance/attachments', [AttendanceAttachmentController::class, 'index']);
+Route::post('/attendance/attachments', [AttendanceAttachmentController::class, 'store']);
+Route::post('/attendance/attachments/{id}/delete', [AttendanceAttachmentController::class, 'destroy'])->whereNumber('id');
+Route::get('/attendance/attachments/{id}/file', [AttendanceAttachmentController::class, 'file'])->whereNumber('id');
 Route::get('/payroll', [PayrollController::class, 'payroll']);
 Route::get('/payroll/adjust-logs', [PayrollController::class, 'adjustLogs']);
 Route::get('/payroll/adjust-logs/export', [PayrollController::class, 'exportAdjustLogs']);
