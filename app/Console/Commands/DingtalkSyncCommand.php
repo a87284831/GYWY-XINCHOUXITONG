@@ -44,6 +44,7 @@ class DingtalkSyncCommand extends Command
                     ['Roster field warnings', $report['roster_field_errors'] ?? 0],
                     ['Roster missing (no HR record)', $report['roster_missing'] ?? 0],
                     ['Leave dates backfilled', $report['leave_repair'] ?? 0],
+                    ['Resigned still missing date', $report['resigned_missing_date'] ?? 0],
                 ]
             );
 

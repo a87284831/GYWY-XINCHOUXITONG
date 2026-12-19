@@ -356,6 +356,13 @@ class DingtalkCallbackController extends ApiController
             DB::table('payroll_staff')->where('id', $row->id)->update($upd);
             $stats['leave_repair'] = ($stats['leave_repair'] ?? 0) + 1;
         }
+        // 同步结果可观测：仍缺离职日期的人数（多为超出钉钉离职记录 360 天查询窗口的历史离职）
+        $stats['resigned_missing_date'] = DB::table('payroll_staff')
+            ->where('deleted', false)->where('status', '离职')
+            ->where(function ($q) {
+                $q->whereNull('resign_date')->orWhere('resign_date', '');
+            })
+            ->count();
 
         // 花名册批次覆盖全体（含离职）：钉钉花名册对离职早期人员仍保留完整字段
         // （实测：离职次日仍返回计划转正日期/入职时间/薪资等），离职后这些字段不再刷新会导致
@@ -738,7 +745,7 @@ class DingtalkCallbackController extends ApiController
         // 薪资列单独处理：钉钉侧可能返回布尔/文本等非数值（2026-10-04 线上 fixed_monthly='true' 事故），
         // 必须入口归一化——坏值跳过不写（保留本地原值），不能让 SQL 1366 炸掉整批同步。
         $dataUpdate = [];
-        $staffRow = DB::table('payroll_staff')->where('id', $dbId)->first(['fixed_monthly', 'base_salary', 'hire_date', 'data']);
+        $staffRow = DB::table('payroll_staff')->where('id', $dbId)->first(['fixed_monthly', 'base_salary', 'hire_date', 'data', 'name']);
         $oldFixed = (float)($staffRow->fixed_monthly ?? 0);
         $oldBase = (float)($staffRow->base_salary ?? 0);
         $salaryChanged = false;
@@ -804,6 +811,12 @@ class DingtalkCallbackController extends ApiController
             if (!empty($fields[$dtField])) {
                 $systemUpdate[$dbField] = $fields[$dtField];
             }
+        }
+
+        // 历史“待同步”占位行：花名册返回了「姓名」但不在 systemMap 时也补全姓名，
+        // 避免早期离职人员因 dimInfos/离职记录都查不到而永久显示待同步
+        if (($staffRow->name ?? '') === '待同步' && !empty($fields['姓名'])) {
+            $systemUpdate['name'] = trim((string) $fields['姓名']);
         }
 
         if (!empty($systemUpdate['resign_date'])) {
@@ -1009,15 +1022,27 @@ class DingtalkCallbackController extends ApiController
         $existing = DB::table('payroll_staff')
             ->where('dingtalk_userid', $userId)
             ->where('deleted', false)
-            ->first(['id', 'name']);
+            ->first(['id', 'name', 'resign_date']);
 
         if ($existing) {
-            DB::table('payroll_staff')->where('id', $existing->id)->update([
-                'status' => '离职',
-                'resign_date' => date('Y-m-d'),
-                'updated_at' => now(),
-            ]);
-            $this->log("回调人员离职: {$existing->name}", ['userid' => $userId]);
+            $leaveDate = null;
+            try {
+                // 优先取钉钉真实最后工作日；查不到再回退当天，已有离职日期不覆盖
+                $records = (array) $this->dt->getLeaveRecords(now()->subDays(360)->format('Y-m-d\TH:i:s\Z'));
+                $leaveDate = $records[$userId]['leave_time'] ?? null;
+                if (!$leaveDate) {
+                    $infos = (array) $this->dt->getDismissedUserInfos([$userId]);
+                    $leaveDate = $infos[$userId]['last_work_date'] ?? null;
+                }
+            } catch (\Throwable $e) {
+                Log::warning('回调离职日期查询失败，回退为当天', ['userid' => $userId, 'err' => $e->getMessage()]);
+            }
+            $upd = ['status' => '离职', 'updated_at' => now()];
+            if (empty($existing->resign_date)) {
+                $upd['resign_date'] = $leaveDate ?: date('Y-m-d');
+            }
+            DB::table('payroll_staff')->where('id', $existing->id)->update($upd);
+            $this->log("回调人员离职: {$existing->name}", ['userid' => $userId, 'resign_date' => $upd['resign_date'] ?? $existing->resign_date]);
         }
     }
 
