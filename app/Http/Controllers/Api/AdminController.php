@@ -14,9 +14,19 @@ class AdminController extends ApiController
     {
         $account = $this->requireAccount($request); if ($account instanceof JsonResponse) return $account;
         if ($account->role !== 'admin') return response()->json(['ok' => false, 'error' => '无权'], 403);
-        $snapshot = DB::table('legacy_json_snapshots')->where('file_name', 'op_logs.json')->first();
-        $logs = $snapshot ? ($this->jsonValue($snapshot->payload) ?: []) : [];
-        return response()->json(['ok' => true, 'logs' => array_reverse(array_slice($logs, -200))]);
+        // 操作日志实际写入主库 op_logs 表（登录/采购/系统操作），旧 op_logs.json 快照已废弃且从未写入
+        $logs = DB::table('op_logs')
+            ->orderByDesc('id')
+            ->limit(200)
+            ->get()
+            ->map(fn ($r) => [
+                'ts' => $r->created_at,
+                'user' => $r->username,
+                'action' => $r->action,
+                'detail' => $r->detail,
+            ])
+            ->all();
+        return response()->json(['ok' => true, 'logs' => $logs]);
     }
 
     public function backup(Request $request)
