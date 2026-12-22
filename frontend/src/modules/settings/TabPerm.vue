@@ -117,7 +117,7 @@
           </div>
         </label>
         <label>账号状态<select v-model="um.enabledStr"><option value="1">启用</option><option value="0">停用</option></select></label>
-        <label class="full">{{ um.isNew ? '初始密码（至少8位）' : '重置密码（留空则不修改）' }}<input type="password" v-model="um.password"></label>
+        <label class="full">{{ um.isNew ? '初始密码（至少8位，首次登录需修改）' : '重置密码（留空则不修改，重置后首次登录需修改）' }}<input type="password" v-model="um.password"></label>
       </div>
       <div class="hint" style="margin-top:8px">账号必须绑定具体人员（admin 超管可豁免）：一人一号，绑定人员离职/拉黑时账号自动停用、复职恢复。账号类型的功能权限在上方"账号类型"区域配置，选择类型后自动应用。</div>
       <template #foot>

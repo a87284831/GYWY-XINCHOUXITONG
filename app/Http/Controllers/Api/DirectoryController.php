@@ -24,6 +24,7 @@ class DirectoryController extends ApiController
             'user' => ['username' => $account->username, 'name' => $account->name ?: $account->username,
                        'role' => $account->role, 'project' => $account->project_name ?: '',
                        'lines' => is_array($accData['lines'] ?? null) ? array_values($accData['lines']) : [],
+                       'must_change_password' => !empty($accData['must_change_password']),
                        'scope' => $this->isProjectScope($account) ? 'project' : 'all'],
             'projects' => $projects->pluck('name')->values()->all(),
             'all_projects' => $projects->get(),

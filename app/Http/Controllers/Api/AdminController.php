@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use ZipArchive;
 
@@ -335,6 +336,9 @@ class AdminController extends ApiController
             if ($password !== '') {
                 if (strlen($password) < 8) return response()->json(['ok' => false, 'error' => '密码至少8位'], 400);
                 $update['password_hash'] = hash('sha256', 'gwxy_' . $password);
+                // 管理员重置密码后，下次登录须修改密码
+                $oldData['must_change_password'] = true;
+                $update['data'] = json_encode($oldData, JSON_UNESCAPED_UNICODE);
             }
             DB::table('payroll_accounts')->where('legacy_id', $id)->update($update);
             $this->logOp($request, '账号管理', "修改账号 {$old->username}（角色 {$role->role_key}）");
@@ -348,6 +352,7 @@ class AdminController extends ApiController
         // 落库 data 前剔除明文密码，避免密码被持久化到 JSON 扩展字段
         $dataInput = $input; unset($dataInput['password']);
         $dataInput['lines'] = $lines;
+        $dataInput['must_change_password'] = true; // 新账号首次登录须修改初始密码
         DB::table('payroll_accounts')->insert(['legacy_id' => $newId, 'username' => $input['username'],
             'name' => $data['name'], 'role' => $data['role'], 'project_name' => $project,
             'staff_id' => $staffId, 'enabled' => $enabled,
@@ -401,11 +406,23 @@ class AdminController extends ApiController
         if ($account instanceof JsonResponse) return $account;
         $old = (string) $request->input('old'); $new = (string) $request->input('new');
         if (strlen($new) < 8) return response()->json(['ok' => false, 'error' => '新密码至少8位'], 400);
-        if (!hash_equals((string) $account->password_hash, hash('sha256', 'gwxy_' . $old))) {
+        // 兼容 bcrypt（登录后自动迁移）与旧版 SHA-256 两种密码哈希
+        $storedHash = (string) $account->password_hash;
+        $oldValid = (str_starts_with($storedHash, '$2y$') || str_starts_with($storedHash, '$2b$'))
+            ? Hash::check($old, $storedHash)
+            : hash_equals($storedHash, hash('sha256', 'gwxy_' . $old));
+        if (!$oldValid) {
             return response()->json(['ok' => false, 'error' => '原密码错误'], 400);
         }
+        if ($new === $old) {
+            return response()->json(['ok' => false, 'error' => '新密码不能与原密码相同'], 400);
+        }
+        $accData = json_decode((string) ($account->data ?? ''), true) ?: [];
+        unset($accData['must_change_password']);
         DB::table('payroll_accounts')->where('id', $account->id)->update([
-            'password_hash' => hash('sha256', 'gwxy_' . $new), 'updated_at' => now(),
+            'password_hash' => Hash::make($new),
+            'data' => json_encode($accData, JSON_UNESCAPED_UNICODE),
+            'updated_at' => now(),
         ]);
         $this->logOp($request, '修改密码', '修改登录密码');
         return response()->json(['ok' => true]);

@@ -40,6 +40,9 @@ export const useAuthStore = defineStore('auth', {
       sessionStorage.removeItem('gw_token')
       router.push('/login')
     },
+    clearMustChangePassword() {
+      if (this.user) this.user.must_change_password = false
+    },
     restore() {
       const t = sessionStorage.getItem('gw_token')
       if (t) this.token = t

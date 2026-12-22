@@ -92,15 +92,18 @@
 
     <ChangelogModal v-if="showChangelog" :entries="changelogUnread" @close="closeChangelog" />
 
-    <div v-if="showChangePw" class="modal-mask" @mousedown.self="showChangePw = false">
+    <div v-if="pwModalVisible" class="modal-mask" @mousedown.self="closePwModal">
       <div class="modal" style="width:420px">
-        <h3>修改密码</h3>
+        <h3>{{ pwMandatory ? '首次登录请修改密码' : '修改密码' }}</h3>
+        <div v-if="pwMandatory" class="msg info" style="margin-bottom:10px">您正在使用初始密码，为保障账号安全，请先修改密码后再继续使用。</div>
         <div class="form-grid">
           <label class="full">原密码<input type="password" v-model="pwOld" /></label>
-          <label class="full">新密码（至少6位）<input type="password" v-model="pwNew" /></label>
+          <label class="full">新密码（至少8位）<input type="password" v-model="pwNew" /></label>
+          <label class="full">确认新密码<input type="password" v-model="pwNew2" /></label>
         </div>
         <div class="row end" style="margin-top:14px">
-          <button class="btn" @click="showChangePw = false">取消</button>
+          <button v-if="pwMandatory" class="btn" @click="onLogout">退出登录</button>
+          <button v-else class="btn" @click="showChangePw = false">取消</button>
           <button class="btn primary" @click="doChangePw">确认修改</button>
         </div>
       </div>
@@ -117,6 +120,7 @@ import { APPS, ALL_MENUS, PAGE_TITLES, appOfPage, pageKeyOfPath, pagePath, goPag
 import ChangelogModal from '@/components/ChangelogModal.vue'
 import Icon from '@/components/Icon.vue'
 import { unreadEntries, latestVersion, getReadVersion, markRead } from '@/modules/home/changelogLogic'
+import { validatePasswordChange } from '@/utils/passwordRules'
 
 const route = useRoute()
 const router = useRouter()
@@ -128,6 +132,9 @@ const bellLoading = ref(false)
 const bellItems = ref([])
 const unread = ref(0)
 const showChangePw = ref(false)
+const pwMandatory = computed(() => !!(auth.user && auth.user.must_change_password))
+const pwModalVisible = computed(() => showChangePw.value || pwMandatory.value)
+const pwNew2 = ref('')
 const pwOld = ref('')
 const pwNew = ref('')
 const showChangelog = ref(false)
@@ -285,12 +292,20 @@ async function onMarkAllRead() {
   renderBellList()
 }
 
+function closePwModal() {
+  if (!pwMandatory.value) showChangePw.value = false
+}
+
 async function doChangePw() {
+  const err = validatePasswordChange(pwOld.value, pwNew.value, pwNew2.value)
+  if (err) { window.alert(err); return }
   try {
     await api('/api/change_password', { body: { old: pwOld.value, new: pwNew.value } })
+    auth.clearMustChangePassword()
     showChangePw.value = false
     pwOld.value = ''
     pwNew.value = ''
+    pwNew2.value = ''
     window.alert('密码已修改')
   } catch (e) {
     window.alert(e.message)

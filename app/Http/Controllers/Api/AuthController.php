@@ -81,6 +81,7 @@ class AuthController extends ApiController
             'name' => $account->name ?: $account->username,
             'project' => $account->project_name ?: '',
             'lines' => is_array($accData['lines'] ?? null) ? array_values($accData['lines']) : [],
+            'must_change_password' => !empty($accData['must_change_password']),
             'roles' => $role ? [$role] : [],
             'projects' => $projects,
             'app_modules' => [],
@@ -140,11 +141,13 @@ class AuthController extends ApiController
             return response()->json(['ok' => false, 'error' => '原密码错误'], 400);
         }
 
-        // 使用 bcrypt 保存新密码
+        // 使用 bcrypt 保存新密码，并清除首次登录改密标记
         $newHash = Hash::make($request->input('new_password'));
+        $accData = json_decode((string) ($account->data ?? ''), true) ?: [];
+        unset($accData['must_change_password']);
         DB::table('payroll_accounts')
             ->where('id', $accountId)
-            ->update(['password_hash' => $newHash, 'updated_at' => now()]);
+            ->update(['password_hash' => $newHash, 'data' => json_encode($accData, JSON_UNESCAPED_UNICODE), 'updated_at' => now()]);
 
         return response()->json(['ok' => true, 'message' => '密码已修改']);
     }
