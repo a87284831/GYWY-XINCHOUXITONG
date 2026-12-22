@@ -223,8 +223,17 @@ class DingtalkCallbackController extends ApiController
 
         $this->syncOrgTree($depts);
 
+        // 预先批量拉取在职人员花名册：项目归属优先取花名册「主部门id」；
+        // 结果同时作为后续花名册字段同步的缓存复用，不增加额外接口调用。
+        $preRoster = [];
+        foreach (array_chunk(array_keys($users), 50) as $batch) {
+            $batchRoster = $this->dt->getRosterData($batch);
+            foreach ($batchRoster as $ruid => $fields) $preRoster[(string) $ruid] = $fields;
+            usleep(100000);
+        }
+
         foreach ($users as $uid => $u) {
-            $result = $this->syncOneUser($uid, $u, $depts, $maxId);
+            $result = $this->syncOneUser($uid, $u, $depts, $maxId, $preRoster[(string) $uid] ?? []);
             $stats[$result]++;
             if ($result !== 'skip') {
                 $changedUserIds[$uid] = true;
@@ -381,10 +390,22 @@ class DingtalkCallbackController extends ApiController
             $rosterReturned = [];
             // dbId => [['field'=>中文名,'raw'=>展示值], ...] 或异常说明字符串
             $rosterPersonIssues = [];
+            $rosterCache = $preRoster;
             foreach (array_chunk($rosterUids, 50) as $batch) {
-                $roster = $this->dt->getRosterData($batch);
-                foreach ($roster as $uid => $fields) {
-                    $rosterReturned[$uid] = true;
+                $needFetch = [];
+                foreach ($batch as $uid) {
+                    if (!isset($rosterCache[(string) $uid])) $needFetch[] = (string) $uid;
+                }
+                if ($needFetch) {
+                    $fetched = $this->dt->getRosterData($needFetch);
+                    foreach ($fetched as $uid => $fields) $rosterCache[(string) $uid] = $fields;
+                    usleep(100000);
+                }
+                foreach ($batch as $uid) {
+                    $uidKey = (string) $uid;
+                    if (!isset($rosterCache[$uidKey])) continue;
+                    $fields = $rosterCache[$uidKey];
+                    $rosterReturned[$uidKey] = true;
                     $dbId = $idMap[$uid] ?? null;
                     if (!$dbId) continue;
                     try {
@@ -399,7 +420,6 @@ class DingtalkCallbackController extends ApiController
                     }
                     $stats['roster']++;
                 }
-                usleep(100000);
             }
 
             // 汇总字段级/人员级问题，带上姓名返回给前端弹窗（同步仍判为成功）
@@ -632,14 +652,41 @@ class DingtalkCallbackController extends ApiController
         ];
     }
 
+    /**
+     * 解析人员项目部门上下文：优先取花名册「主部门id」（其次唯一同名「主部门」），
+     * 花名册缺失/无效/部门已不存在时回退通讯录 dept_id_list 首个部门。
+     */
+    private function resolveDeptContextWithRoster(int $fallbackDeptId, array $depts, array $rosterFields = []): array
+    {
+        $candidateId = 0;
+        $rawMain = $rosterFields['主部门id'] ?? null;
+        if (is_numeric($rawMain) && (int) $rawMain > 0) {
+            $candidateId = (int) $rawMain;
+        } elseif (!empty($rosterFields['主部门']) && is_string($rosterFields['主部门'])) {
+            $mainName = trim($rosterFields['主部门']);
+            if ($mainName !== '') {
+                $matches = [];
+                foreach ($depts as $did => $d) {
+                    if (trim((string) ($d['name'] ?? '')) === $mainName) $matches[] = (int) $did;
+                }
+                if (count($matches) === 1) $candidateId = $matches[0];
+            }
+        }
+        if ($candidateId && isset($depts[$candidateId])) {
+            $ctx = $this->resolveDeptContext($candidateId, $depts);
+            if ($ctx['projectName'] !== '未分配项目') return $ctx;
+        }
+        return $this->resolveDeptContext($fallbackDeptId, $depts);
+    }
+
     // ─── 单人员同步 ──────────────────────────────────────────
 
-    private function syncOneUser(string $uid, array $u, array $depts, int &$maxId): string
+    private function syncOneUser(string $uid, array $u, array $depts, int &$maxId, array $rosterFields = []): string
     {
         $deptIds = $u['_dept_ids'] ?? [];
         if (empty($deptIds)) return 'skip';
 
-        $ctx = $this->resolveDeptContext($deptIds[0], $depts);
+        $ctx = $this->resolveDeptContextWithRoster((int) $deptIds[0], $depts, $rosterFields);
         $hireDate = $this->parseHireDate($u['hired_date'] ?? 0);
         $status = !empty($u['actual_confirm_date']) ? '正式' : '试用';
         $name = $u['name'] ?? '';
@@ -967,18 +1014,19 @@ class DingtalkCallbackController extends ApiController
 
         // P1-4: 部门树缓存 30 分钟；部门变更回调时已 forget，全量同步不走缓存
         $depts = Cache::remember('dingtalk_depts_tree', 1800, fn () => $this->dt->getAllDepartments());
-        $deptIds = $detail['dept_id_list'] ?? [];
-        $ctx = $this->resolveDeptContext($deptIds[0] ?? 0, $depts);
         $hireDate = $this->parseHireDate($detail['hired_date'] ?? 0);
         // 通讯录 user/get 不返回「实际转正日期/员工状态」（属智能人事花名册字段），
         // 状态必须以花名册为准；两处都取不到时保留档案现值，禁止默认「试用」覆盖，
         // 否则每次改部门/手机号都会把已转正人员打回试用（2026-12-14 事故）。
+        // 同时花名册的「主部门id」优先用于项目归属（多部门人员避免取错总部部门）。
         $rosterFields = [];
         try {
             $rosterFields = $this->dt->getRosterData([$userId])[$userId] ?? [];
         } catch (\Throwable $e) {
             Log::warning('钉钉回调读取花名册失败，本次保留档案原状态', ['userid' => $userId, 'err' => $e->getMessage()]);
         }
+        $deptIds = $detail['dept_id_list'] ?? [];
+        $ctx = $this->resolveDeptContextWithRoster((int) ($deptIds[0] ?? 0), $depts, $rosterFields);
 
         $existing = DB::table('payroll_staff')
             ->where('dingtalk_userid', $userId)->where('deleted', false)
