@@ -6,6 +6,12 @@
       <label class="fld">项目 <select v-model="proj" @change="load">
         <option value="">全部</option><option v-for="p in auth.projects" :key="p">{{ p }}</option>
       </select></label>
+      <label class="fld">当前模式 <select v-model="modeFilter" @change="clearSel">
+        <option value="">全部</option>
+        <option value="0">普通模式</option>
+        <option value="1">6万扣除</option>
+        <option value="unknown">未知/未设置</option>
+      </select></label>
       <input type="text" v-model="kw" placeholder="姓名/职位搜索" @keydown.enter="load" />
       <button class="btn primary" @click="load">查询</button>
       <label class="fld" style="display:inline-flex;align-items:center;width:auto">
@@ -22,7 +28,7 @@
           <table class="tb" style="min-width:960px">
             <thead><tr><th>选择</th><th>姓名</th><th>项目</th><th>部门</th><th>职位</th><th>当前模式</th><th>切换为</th></tr></thead>
             <tbody>
-              <tr v-for="s in staff" :key="s.id">
+              <tr v-for="s in filteredStaff" :key="s.id">
                 <td style="text-align:center"><input type="checkbox" class="tmChk" :checked="sel.has(s.id)" @change="toggle(s.id, $event.target.checked)" /></td>
                 <td><b>{{ s.name }}</b></td><td>{{ s.project }}</td><td>{{ s.dept_path || '未分配' }}</td><td>{{ s.position }}</td>
                 <td><span :class="s.tax_mode === null || s.tax_mode === undefined ? 'tag gray' : (Number(s.tax_mode) === 1 ? 'tag blue' : 'tag gray')">{{ s.tax_mode === null || s.tax_mode === undefined ? '未知' : (Number(s.tax_mode) === 1 ? '6万扣除' : '普通') }}</span></td>
@@ -35,7 +41,7 @@
             </tbody>
           </table>
         </div>
-        <div class="hint">共 {{ staff.length }} 名在职员工。切换为「6万扣除」后，自当年 1 月起按全年 6 万元减除费用累计预扣；普通模式恢复每月 5000 元累计。历史月份如需更正，请在「薪资核算与微调」中重新核算。</div>
+        <div class="hint">共 {{ staff.length }} 名在职员工<template v-if="modeFilter">，当前筛选 {{ filteredStaff.length }} 人</template>。切换为「6万扣除」后，自当年 1 月起按全年 6 万元减除费用累计预扣；普通模式恢复每月 5000 元累计。历史月份如需更正，请在「薪资核算与微调」中重新核算。</div>
       </template>
     </div>
   </div>
@@ -46,15 +52,20 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { api } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { toast } from '@/utils/toast'
+import { filterStaffByTaxMode } from './taxModeLogic'
 
 const auth = useAuthStore()
 const proj = ref('')
 const kw = ref('')
+const modeFilter = ref('')
 const staff = ref([])
 const sel = reactive(new Set())
 const loadErr = ref('')
 
-const allChecked = computed(() => staff.value.length > 0 && sel.size === staff.value.length)
+const filteredStaff = computed(() => filterStaffByTaxMode(staff.value, modeFilter.value))
+const allChecked = computed(() => filteredStaff.value.length > 0 && filteredStaff.value.every((s) => sel.has(s.id)))
+
+function clearSel() { sel.clear() }
 
 async function load() {
   loadErr.value = ''
@@ -73,7 +84,7 @@ function toggle(id, on) {
 
 function toggleAll(e) {
   sel.clear()
-  if (e.target.checked) staff.value.forEach((s) => sel.add(s.id))
+  if (e.target.checked) filteredStaff.value.forEach((s) => sel.add(s.id))
 }
 
 async function saveOne(s, mode) {
