@@ -322,14 +322,35 @@ class AttendanceController extends ApiController
     {
         $rules = new \App\Services\CalcRules();
         $catMap = \App\Services\PayrollCalculator::categoryMap($ym);
+        // 按人员档案薪酬档位解析实际绩效发放法：管理人员主管级/专员级为月度，经理级为季度；
+        // 总部人员各档位均为季度。避免只按 cycle 判断把管理人员月度档位误拦。
+        $gradeMap = [];
+        $sids = [];
+        foreach ($rows as $rec) {
+            $sid = (int) ($rec['staff_id'] ?? 0);
+            if ($sid > 0) $sids[] = $sid;
+        }
+        if ($sids) {
+            foreach (DB::table('payroll_staff')->whereIn('legacy_id', array_values(array_unique($sids)))
+                         ->where('deleted', false)->get(['legacy_id', 'data']) as $s) {
+                $data = json_decode((string) $s->data, true) ?: [];
+                $gradeMap[(int) $s->legacy_id] = trim((string) ($data['pay_grade'] ?? ''));
+            }
+        }
         $items = [];
         foreach ($rows as $name => $rec) {
             $coef = $rec['coef'] ?? null;
             if ($coef === null || (float) $coef === 1.0) continue;
             $sid = (int) ($rec['staff_id'] ?? 0);
             if ($sid <= 0) continue;
-            $cycle = $rules->getPayRule($catMap[$sid] ?? 'staff')['cycle'] ?? 'monthly';
-            if ($cycle !== 'monthly') {
+            $rule = $rules->getPayRule($catMap[$sid] ?? 'staff', $gradeMap[$sid] ?? '');
+            $cycle = $rule['cycle'] ?? 'monthly';
+            // 季度绩效法仅拦截真正季度发放的档位：quarter_grade 且 mode=quarter（或档位缺失无法判定，保守拦截）；
+            // 分期兑现绩效法(quarterly)仍按原口径拦截；月度档位（含管理人员主管级/专员级）放行。
+            $isQuarter = $cycle === 'quarterly'
+                || ($cycle === 'quarter_grade'
+                    && (($rule['configured'] ?? true) === false || ($rule['mode'] ?? 'monthly') === 'quarter'));
+            if ($isQuarter) {
                 $items[] = $this->noticeItem('quarter_coef',
                     "{$name}（{$coef}）为季度绩效法，绩效系数不能在考勤表上传（请把「绩效系数」列留空或填 1）",
                     '季度绩效法人员，绩效系数须走季度末月弹窗录入（该列请留空或填 1）',

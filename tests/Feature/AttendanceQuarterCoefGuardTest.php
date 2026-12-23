@@ -48,11 +48,16 @@ class AttendanceQuarterCoefGuardTest extends TestCase
             ]], JSON_UNESCAPED_UNICODE),
             'created_at' => now(), 'updated_at' => now(),
         ]);
-        // 总部按季度绩效法；基层员工按月
+        // 总部按季度绩效法（各档位季度）；管理人员按档位：专员/主管月度，经理季度；基层员工按月
         DB::table('legacy_json_snapshots')->insert([
             'file_name' => 'calc_rules.json',
             'payload' => json_encode(['rules' => ['pay_rules' => [
-                'hq' => ['cycle' => 'quarter_grade', 'levels' => ['经理级' => ['mode' => 'quarter']]],
+                'hq' => ['cycle' => 'quarter_grade', 'levels' => [
+                    '专员级' => ['mode' => 'quarter'], '主管级' => ['mode' => 'quarter'], '经理级' => ['mode' => 'quarter'],
+                ]],
+                'manager' => ['cycle' => 'quarter_grade', 'levels' => [
+                    '专员级' => ['mode' => 'monthly'], '主管级' => ['mode' => 'monthly'], '经理级' => ['mode' => 'quarter'],
+                ]],
                 'staff' => ['cycle' => 'monthly', 'ratio' => 1.0],
             ]]], JSON_UNESCAPED_UNICODE),
             'created_at' => now(), 'updated_at' => now(),
@@ -65,6 +70,18 @@ class AttendanceQuarterCoefGuardTest extends TestCase
             ['legacy_id' => 8002, 'name' => '赵国昌', 'project_name' => self::PROJ, 'position' => '主管',
              'status' => '正式', 'person_type' => 'staff', 'hire_date' => '2022-01-01',
              'fixed_monthly' => 8000, 'base_salary' => 4000, 'data' => '{}',
+             'created_at' => now(), 'updated_at' => now()],
+            ['legacy_id' => 8003, 'name' => '李明', 'project_name' => self::PROJ, 'position' => '客服主管',
+             'status' => '正式', 'person_type' => 'manager', 'hire_date' => '2022-01-01',
+             'fixed_monthly' => 8000, 'base_salary' => 4000, 'data' => json_encode(['pay_grade' => '主管级'], JSON_UNESCAPED_UNICODE),
+             'created_at' => now(), 'updated_at' => now()],
+            ['legacy_id' => 8004, 'name' => '王强', 'project_name' => self::PROJ, 'position' => '项目经理',
+             'status' => '正式', 'person_type' => 'manager', 'hire_date' => '2021-01-01',
+             'fixed_monthly' => 12000, 'base_salary' => 5000, 'data' => json_encode(['pay_grade' => '经理级'], JSON_UNESCAPED_UNICODE),
+             'created_at' => now(), 'updated_at' => now()],
+            ['legacy_id' => 8005, 'name' => '钱总', 'project_name' => self::PROJ, 'position' => '总部主管',
+             'status' => '正式', 'person_type' => 'hq', 'hire_date' => '2021-01-01',
+             'fixed_monthly' => 15000, 'base_salary' => 5000, 'data' => json_encode(['pay_grade' => '主管级'], JSON_UNESCAPED_UNICODE),
              'created_at' => now(), 'updated_at' => now()],
         ]);
     }
@@ -141,6 +158,41 @@ class AttendanceQuarterCoefGuardTest extends TestCase
             $resp = $this->upload($path);
             $resp->assertOk();
             $this->assertTrue((bool) $resp->json('ok'), '月度法应放行：' . ($resp->json('error') ?? ''));
+        } finally {
+            @unlink($path);
+        }
+    }
+
+    public function test_manager_supervisor_monthly_grade_allowed_but_manager_grade_rejected(): void
+    {
+        // 管理人员主管级：配置为月度发放 → 允许考勤表上传系数
+        $path = $this->buildXlsx('李明', 0.8);
+        try {
+            $resp = $this->upload($path);
+            $resp->assertOk();
+            $this->assertTrue((bool) $resp->json('ok'), '管理人员主管级月度档应放行：' . ($resp->json('error') ?? ''));
+        } finally {
+            @unlink($path);
+        }
+
+        // 管理人员经理级：季度发放 → 仍拦截
+        $path = $this->buildXlsx('王强', 0.8);
+        try {
+            $resp = $this->upload($path);
+            $resp->assertStatus(400);
+            $this->assertStringContainsString('季度绩效法', (string) $resp->json('error'));
+            $this->assertStringContainsString('王强', (string) $resp->json('error'));
+        } finally {
+            @unlink($path);
+        }
+
+        // 总部人员主管级：总部各档位均为季度 → 仍拦截
+        $path = $this->buildXlsx('钱总', 0.8);
+        try {
+            $resp = $this->upload($path);
+            $resp->assertStatus(400);
+            $this->assertStringContainsString('季度绩效法', (string) $resp->json('error'));
+            $this->assertStringContainsString('钱总', (string) $resp->json('error'));
         } finally {
             @unlink($path);
         }
