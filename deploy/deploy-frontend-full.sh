@@ -15,6 +15,8 @@
 set -e
 REMOTE=/var/www/payroll/laravel-app
 TS=$(date +%Y%m%d_%H%M%S)
+# 必须切到项目目录：3b 清理旧产物用的是相对路径 public/app/assets/...，不切目录 rm 会静默失效
+cd $REMOTE
 
 echo "=== 1. 备份当前 index.html ==="
 cp $REMOTE/public/app/index.html /root/index.html.bak.$TS
