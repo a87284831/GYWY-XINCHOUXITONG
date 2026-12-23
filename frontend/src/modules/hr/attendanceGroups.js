@@ -45,3 +45,24 @@ export function pickProjectStatus(list, project) {
   const found = Array.isArray(list) ? list.find((p) => p.project === project) : null
   return found || { has_data: false, locked: false }
 }
+
+/** 归一化 /api/attendance/status 响应：必须同时保留 projects 与 virtual（虚拟汇总组是否有数据） */
+export function normalizeAttendanceStatus(data) {
+  return {
+    projects: Array.isArray(data?.projects) ? data.projects : [],
+    virtual: (data && typeof data.virtual === 'object' && data.virtual) || {},
+  }
+}
+
+/**
+ * 按当前项目/虚拟汇总组取考勤状态；status 为 null（未加载/接口失败）时保守放行。
+ * 虚拟汇总组读 virtual 映射（不再从 projects 数组中查找），修复管理人员/案场人员无法查看的问题。
+ */
+export function pickAttendanceStatus(status, project, lockedFallback = false) {
+  if (isVirtualAttGroup(project)) {
+    if (status === null) return { has_data: true, locked: false }
+    return { has_data: !!(status.virtual || {})[project], locked: false }
+  }
+  if (status === null) return { has_data: true, locked: !!lockedFallback }
+  return pickProjectStatus(status.projects, project)
+}

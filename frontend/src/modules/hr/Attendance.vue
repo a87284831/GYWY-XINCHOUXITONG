@@ -99,7 +99,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 import { moneyOrDash, fmtEmpty } from '@/utils/format'
 import { toast } from '@/utils/toast'
-import { VIRTUAL_ATT_GROUPS, isVirtualAttGroup, attProjectLabel, attBlockedAction, pickProjectStatus } from './attendanceGroups'
+import { VIRTUAL_ATT_GROUPS, isVirtualAttGroup, attProjectLabel, attBlockedAction, normalizeAttendanceStatus, pickAttendanceStatus } from './attendanceGroups'
 import { buildAttendanceErrorNotice, buildAttendancePreviewNotice, buildAttendanceBusyNotice } from './attendanceNotice'
 import ResultNotice from './ResultNotice.vue'
 import AttendanceAttachments from './AttendanceAttachments.vue'
@@ -128,7 +128,8 @@ const attReload = ref(0)
 const hlName = ref('')
 // 当月各项目考勤块状态（/api/attendance/status），控制查看/锁定/导出按钮的启用：
 // 所有项目与虚拟选项口径统一——无考勤块（未上传）时三按钮置灰，上传成功后放行
-// null = 尚未加载/查询失败（此时保守放行，避免状态接口故障把正常操作锁死）；[] = 已加载
+// null = 尚未加载/查询失败（此时保守放行，避免状态接口故障把正常操作锁死）；
+// 已加载为 { projects: [...], virtual: { __managers__: bool, __case__: bool } }
 const statusList = ref(null)
 // 顶部未知符号提示条：接口返回 symbol_warnings 非空才显示；关闭只保留本次会话，切换月份/项目重新判断
 const symbolWarnings = ref([])
@@ -147,16 +148,7 @@ const names = computed(() => {
   for (const n of Object.keys(rows)) if (!seen.has(n)) out.push(n)
   return out
 })
-const curStatus = computed(() => {
-  if (isVirtual.value) {
-    // 虚拟组 has_data 来自后端 status 接口的 virtual 字段（null=查询失败/未加载，保守放行）
-    if (statusList.value === null) return { has_data: true, locked: false }
-    const v = statusList.value.virtual || {}
-    return { has_data: !!v[curProj.value], locked: false }
-  }
-  if (statusList.value === null) return { has_data: true, locked: attLocked.value }
-  return pickProjectStatus(statusList.value, curProj.value)
-})
+const curStatus = computed(() => pickAttendanceStatus(statusList.value, curProj.value, attLocked.value))
 const blockReason = computed(() => (action) => attBlockedAction({ isVirtual: isVirtual.value, hasData: !!curStatus.value.has_data, action }))
 // 删除按钮三视角文案：项目账号/管理员删具体项目 = 清空该块；管理员虚拟组 = 全公司剔除该类人员行
 const deleteBtnText = computed(() => (isVirtual.value ? `删除全公司本月${projLabel.value}考勤` : `删除本项目本月考勤`))
@@ -172,7 +164,7 @@ const deleteBtnTitle = computed(() => {
 async function refreshStatus() {
   try {
     const data = await api(`/api/attendance/status?ym=${ui.month}`)
-    statusList.value = data.projects || []
+    statusList.value = normalizeAttendanceStatus(data)
     attLocked.value = !!curStatus.value.locked
   } catch (e) {
     // 状态查询失败不锁死操作：回到"未知=放行"，由各功能接口自身鉴权/报错

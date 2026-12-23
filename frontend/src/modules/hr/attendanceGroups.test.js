@@ -6,6 +6,8 @@ import {
   attProjectLabel,
   attBlockedAction,
   pickProjectStatus,
+  normalizeAttendanceStatus,
+  pickAttendanceStatus,
 } from './attendanceGroups'
 
 describe('考勤虚拟选项', () => {
@@ -67,5 +69,35 @@ describe('pickProjectStatus 从 status 接口结果取单项目状态', () => {
   it('未命中（如项目已停用/接口异常）按无数据处理', () => {
     expect(pickProjectStatus(list, '不存在')).toEqual({ has_data: false, locked: false })
     expect(pickProjectStatus(null, '甲项目')).toEqual({ has_data: false, locked: false })
+  })
+})
+
+describe('虚拟汇总组考勤状态（管理人员/案场人员可查看）', () => {
+  const data = {
+    projects: [{ project: '甲项目', has_data: true, locked: true }],
+    virtual: { __managers__: true, __case__: false },
+  }
+
+  it('normalizeAttendanceStatus 同时保留 projects 与 virtual，不能丢掉 virtual', () => {
+    expect(normalizeAttendanceStatus(data)).toEqual({
+      projects: data.projects,
+      virtual: { __managers__: true, __case__: false },
+    })
+    expect(normalizeAttendanceStatus(null)).toEqual({ projects: [], virtual: {} })
+  })
+
+  it('管理人员有数据时放行查看/导出，无数据时置灰', () => {
+    const status = normalizeAttendanceStatus(data)
+    expect(pickAttendanceStatus(status, '__managers__')).toEqual({ has_data: true, locked: false })
+    expect(attBlockedAction({ isVirtual: true, hasData: true, action: 'view' })).toBe('')
+    expect(pickAttendanceStatus(status, '__case__')).toEqual({ has_data: false, locked: false })
+    expect(attBlockedAction({ isVirtual: true, hasData: false, action: 'view' })).toContain('暂无')
+  })
+
+  it('具体项目仍从 projects 取状态，未加载时保守放行', () => {
+    const status = normalizeAttendanceStatus(data)
+    expect(pickAttendanceStatus(status, '甲项目')).toMatchObject({ has_data: true, locked: true })
+    expect(pickAttendanceStatus(null, '__managers__')).toEqual({ has_data: true, locked: false })
+    expect(pickAttendanceStatus(null, '甲项目', true)).toEqual({ has_data: true, locked: true })
   })
 })
