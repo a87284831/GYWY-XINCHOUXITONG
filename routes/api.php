@@ -87,6 +87,7 @@ Route::get('/staff', [DirectoryController::class, 'staff']);
 Route::get('/attendance', [PayrollController::class, 'attendance']);
 Route::get('/attendance/status', [AttendanceController::class, 'status']);
 Route::post('/attendance/upload', [AttendanceController::class, 'upload']);
+Route::post('/attendance/save', [AttendanceController::class, 'saveRows']);
 Route::post('/attendance/delete', [AttendanceController::class, 'delete']);
 Route::post('/attendance/lock', [AttendanceController::class, 'lock']);
 Route::post('/attendance/lock_all', [AttendanceController::class, 'lockAll']);

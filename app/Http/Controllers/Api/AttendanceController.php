@@ -501,6 +501,205 @@ class AttendanceController extends ApiController
     }
 
     /**
+     * POST /api/attendance/save
+     * 在线修改考勤（每日格子 + 人工填写列），后端按符号库重算统计存值。
+     * 规则：已归档 / 已有薪资核算结果 / 已锁定 一律禁止修改；统计列由系统计算，不接受手填。
+     * body: { ym, project, rows: [{ name, project?, staff_id?, days[], req_attend, coef, reward, ... , remark, cf_* }] }
+     */
+    public function saveRows(Request $request): JsonResponse
+    {
+        $account = $this->requireAccount($request);
+        if ($account instanceof JsonResponse) return $account;
+        $ym = $request->string('ym')->toString();
+        if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $ym)) {
+            return response()->json(['ok' => false, 'error' => '月份格式错误'], 400);
+        }
+        $isProject = $this->isProjectScope($account);
+        $project = $isProject ? (string) $account->project_name : $request->string('project')->toString();
+        $group = $isProject ? null : (\App\Services\PayrollCalculator::ATT_VIRTUAL_GROUPS[$project] ?? null);
+        if (!$group && $project === '') {
+            return response()->json(['ok' => false, 'error' => '项目无效'], 400);
+        }
+        $incoming = $request->input('rows');
+        if (!is_array($incoming) || !$incoming) {
+            return response()->json(['ok' => false, 'error' => '没有需要保存的考勤行'], 400);
+        }
+        $symbols = \App\Services\PayrollCalculator::symbols();
+        $rules = new \App\Services\CalcRules();
+        $missEnabled = $rules->flag('deduction_rules.miss_punch.enabled', true);
+        $missFirst3 = $rules->num('deduction_rules.miss_punch.first_3', 30);
+        $missAfter3 = $rules->num('deduction_rules.miss_punch.after_3', 50);
+        $lateEnabled = $rules->flag('deduction_rules.late_early.enabled', true);
+        $latePer = $rules->num('deduction_rules.late_early.per_time', 10);
+        // 启用的自定义项（仅这些 cf_* 可写）
+        $cfEnabled = [];
+        $snap = DB::table('legacy_json_snapshots')->where('file_name', 'calc_rules.json')->first();
+        $payload = $snap ? (json_decode((string) $snap->payload, true) ?: []) : [];
+        foreach (($payload['rules']['custom_fields'] ?? []) as $f) {
+            $nm = trim((string) ($f['name'] ?? ''));
+            if (!empty($f['enabled']) && $nm !== '') $cfEnabled[] = $nm;
+        }
+        $moneyKeys = ['reward', 'welfare', 'backpay', 'meal_sub', 'night_sub', 'title_sub',
+            'punish', 'other_deduct', 'uniform_deduct', 'pen', 'med', 'une', 'house', 'big'];
+
+        $blocks = []; // project => ['record' => object, 'rows' => array]
+        $blockReasons = [];
+        $updates = []; // project => [rowName => true]
+        $coefGuardRows = []; // project => [rowName => ['staff_id'=>, 'coef'=>]]
+        $errors = [];
+        foreach ($incoming as $idx => $row) {
+            $rowNo = $idx + 1;
+            if (!is_array($row)) { $errors[] = "第{$rowNo}行数据格式错误"; continue; }
+            $targetProj = $group ? trim((string) ($row['project'] ?? '')) : $project;
+            if ($targetProj === '') { $errors[] = "第{$rowNo}行缺少项目信息"; continue; }
+            if (!isset($blocks[$targetProj])) {
+                $record = DB::table('payroll_attendance')->where('record_key', $ym . '|' . $targetProj)->first();
+                if (!$record) { $errors[] = "项目「{$targetProj}」本月考勤数据不存在"; continue; }
+                $blocks[$targetProj] = ['record' => $record, 'rows' => $this->jsonValue((string) $record->rows) ?: []];
+                // 编辑拦截：已归档 / 已有薪资核算结果 / 已锁定
+                $reason = '';
+                $rq = DB::table('payroll_results')->where('year_month', $ym)->where('project_name', $targetProj);
+                if ((clone $rq)->where('archived', true)->exists()) $reason = '该月工资已归档，不能修改考勤';
+                elseif ($rq->exists()) $reason = '该月已有薪资核算结果，不能修改考勤（如需修改请先删除当月核算结果）';
+                elseif ((bool) $record->locked) $reason = '考勤已锁定为最终版本，请先解锁再修改';
+                $blockReasons[$targetProj] = $reason;
+            }
+            if ($blockReasons[$targetProj] !== '') {
+                $errors[] = "项目「{$targetProj}」：{$blockReasons[$targetProj]}";
+                continue;
+            }
+            $rows = $blocks[$targetProj]['rows'];
+            $name = trim((string) ($row['name'] ?? ''));
+            if ($name === '' || !isset($rows[$name]) || !is_array($rows[$name])) {
+                $errors[] = "第{$rowNo}行考勤人员不存在：{$name}";
+                continue;
+            }
+            $att = $rows[$name];
+            $sid = (int) ($row['staff_id'] ?? 0);
+            if ($sid > 0 && (int) ($att['staff_id'] ?? 0) > 0 && $sid !== (int) $att['staff_id']) {
+                $errors[] = "{$name}：人员标识不匹配";
+                continue;
+            }
+            // 每日格子：按次符号允许重复（□□=2次），其他必须单符号；统计列不接受手填
+            $inDays = is_array($row['days'] ?? null) ? array_values($row['days']) : [];
+            $days = []; $dayOk = true;
+            for ($i = 0; $i < 31; $i++) {
+                $v = trim((string) ($inDays[$i] ?? ''));
+                if ($v !== '' && !\App\Services\PayrollCalculator::daySymbol($v, $symbols)) {
+                    $errors[] = "{$name} 第" . ($i + 1) . "日符号无效：{$v}";
+                    $dayOk = false;
+                }
+                $days[] = $v;
+            }
+            // 应出勤(手填)：必须大于 0（与上传校验一致）
+            $reqRaw = $row['req_attend'] ?? null;
+            if (!is_numeric($reqRaw) || (float) $reqRaw <= 0) {
+                $errors[] = "{$name}：应出勤(手填)必须填写大于 0 的天数";
+                $dayOk = false;
+                $req = 0.0;
+            } else {
+                $req = round((float) $reqRaw, 2);
+            }
+            // 月度绩效系数：留空=null（不发绩效），否则非负数字
+            $coefRaw = $row['coef'] ?? null;
+            if ($coefRaw === null || (is_string($coefRaw) && trim($coefRaw) === '')) {
+                $coef = null;
+            } elseif (!is_numeric($coefRaw) || (float) $coefRaw < 0) {
+                $errors[] = "{$name}：月度绩效系数必须为非负数字或留空";
+                $coef = null;
+            } else {
+                $coef = round((float) $coefRaw, 4);
+            }
+            // 金额/自定义项：空=null，否则非负数字
+            $vals = [];
+            foreach (array_merge($moneyKeys, array_map(fn($c) => 'cf_' . $c, $cfEnabled)) as $mk) {
+                if (!array_key_exists($mk, $row)) continue;
+                $v = $row[$mk];
+                if ($v === null || (is_string($v) && trim($v) === '')) { $vals[$mk] = null; continue; }
+                if (!is_numeric($v) || (float) $v < 0) {
+                    $errors[] = "{$name}：{$mk} 必须为非负数字或留空";
+                    continue;
+                }
+                $vals[$mk] = round((float) $v, 2);
+            }
+            $remark = array_key_exists('remark', $row) ? mb_substr(trim((string) ($row['remark'] ?? '')), 0, 500) : null;
+            if (!$dayOk) continue;
+
+            // 重算统计存值（实际出勤/各假别/缺卡/迟到早退）与设置口径扣款
+            $st = \App\Services\PayrollCalculator::attendanceStats($days, $symbols);
+            $att['days'] = $days;
+            $att['req_attend'] = $req;
+            $att['act_attend'] = round((float) $st['attend'], 2);
+            $att['stat_personal'] = round((float) $st['personal'], 2);
+            $att['stat_sick'] = round((float) $st['sick'], 2);
+            $att['stat_maternity'] = round((float) $st['maternity'], 2);
+            $att['stat_paid'] = round((float) $st['paid'], 2);
+            $att['stat_miss'] = round((float) $st['miss'], 2);
+            $att['stat_absent'] = round((float) $st['absent'], 2);
+            $att['stat_late'] = round((float) $st['late'], 2);
+            $att['stat_early'] = round((float) $st['early'], 2);
+            $att['coef'] = $coef;
+            foreach ($vals as $k => $v) $att[$k] = $v;
+            if ($remark !== null) $att['remark'] = $remark;
+            $att['miss_deduct'] = $missEnabled
+                ? round(\App\Services\PayrollCalculator::missPunchAmount((int) $st['miss'], $missFirst3, $missAfter3), 2)
+                : 0.0;
+            $att['late_deduct'] = $lateEnabled
+                ? round(((float) $st['late'] + (float) $st['early']) * $latePer, 2)
+                : 0.0;
+            $blocks[$targetProj]['rows'][$name] = $att;
+            $updates[$targetProj][$name] = true;
+            $coefGuardRows[$targetProj][$name] = ['staff_id' => (int) ($att['staff_id'] ?? $sid), 'coef' => $coef];
+        }
+        if ($errors) {
+            return response()->json([
+                'ok' => false,
+                'error' => implode('；', array_slice($errors, 0, 20)) . (count($errors) > 20 ? '（共 ' . count($errors) . ' 条）' : ''),
+                'error_items' => array_map(fn($m) => ['message' => $m], array_slice($errors, 0, 50)),
+            ], 400);
+        }
+        // 季度绩效法人员不得在考勤修改系数（与上传同一规则）
+        foreach ($coefGuardRows as $proj => $checkRows) {
+            if ($badCoef = $this->guardQuarterCoefItems($ym, $checkRows)) {
+                return response()->json([
+                    'ok' => false,
+                    'error' => implode('；', array_map(fn($it) => (string) $it['message'], $badCoef)),
+                    'error_items' => $badCoef,
+                ], 400);
+            }
+        }
+        DB::transaction(function () use ($updates, $blocks, $ym) {
+            foreach ($updates as $proj => $names) {
+                $record = $blocks[$proj]['record'];
+                $rows = $blocks[$proj]['rows'];
+                // 还原原上传行序（MySQL JSON 会重排对象键，必须用 data.order）
+                $ordered = [];
+                foreach (\App\Services\PayrollCalculator::attendanceOrder($record, $rows) as $nm) {
+                    if (array_key_exists($nm, $rows)) $ordered[$nm] = $rows[$nm];
+                }
+                foreach ($rows as $nm => $v) {
+                    if (!array_key_exists($nm, $ordered)) $ordered[$nm] = $v;
+                }
+                $data = json_decode((string) ($record->data ?? ''), true) ?: [];
+                $data['ym'] = $ym;
+                $data['project'] = $proj;
+                $data['rows'] = $ordered;
+                $data['order'] = array_keys($ordered);
+                DB::table('payroll_attendance')->where('id', $record->id)->update([
+                    'rows' => json_encode($ordered, JSON_UNESCAPED_UNICODE),
+                    'data' => json_encode($data, JSON_UNESCAPED_UNICODE),
+                    'updated_at' => now(),
+                ]);
+            }
+        });
+        $totalRows = 0;
+        foreach ($updates as $names) $totalRows += count($names);
+        $label = $group ? $group['label'] : $project;
+        $this->logOp($request, '考勤在线修改', "{$ym} {$label} 在线修改考勤，共 {$totalRows} 人");
+        return response()->json(['ok' => true, 'updated' => $totalRows, 'projects' => array_keys($updates)]);
+    }
+
+    /**
      * POST /api/attendance/lock
      * body: { ym, project, locked: true|false }
      */

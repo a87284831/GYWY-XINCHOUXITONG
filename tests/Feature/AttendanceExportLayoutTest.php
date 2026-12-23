@@ -115,7 +115,8 @@ class AttendanceExportLayoutTest extends TestCase
         $tmp = tempnam(sys_get_temp_dir(), 'xlsx') . '.xlsx';
         file_put_contents($tmp, $resp->streamedContent());
         $sheet = IOFactory::load($tmp)->getSheet(0);
-        $headers = $sheet->toArray(null, true, false, false)[2]; // 第 1 行标题、第 2 行符号图例、第 3 行表头
+        $grid = $sheet->toArray(null, true, false, false);
+        $headers = $grid[3]; // 与下载模板一致：第1行标题、第2行图例、第3行分区标题、第4行表头、第5行星期、第6行起数据
 
         // 单项目省"项目"列：序号|部门|岗位|姓名|员工状态|入职日期|日期列...
         $this->assertSame('序号', $headers[0]);
@@ -126,9 +127,13 @@ class AttendanceExportLayoutTest extends TestCase
         $this->assertSame('入职日期', $headers[5]);
         // 入职日期后面应该是日期列（1号，PhpSpreadsheet 可能存为 int）
         $this->assertEquals(1, $headers[6]);
+        // 分区标题行与星期行与模板一致
+        $this->assertSame('基本信息', (string) $grid[2][0]);
+        $this->assertSame('每日出勤记录（符号录入）', (string) ($grid[2][6] ?? ''));
+        $this->assertSame('星期', (string) ($grid[4][0] ?? ''));
 
-        // 验证数据行：张三的入职日期
-        $dataRow = $sheet->toArray(null, true, false, false)[3]; // 数据从第 4 行起
+        // 验证数据行：张三的入职日期（第6行起）
+        $dataRow = $grid[5];
         $this->assertSame('张三', $dataRow[3]);
         $this->assertSame('正式', $dataRow[4]);
         $this->assertSame('2026-03-15', $dataRow[5]);
@@ -152,18 +157,87 @@ class AttendanceExportLayoutTest extends TestCase
         $sheet = IOFactory::load($tmp)->getSheet(0);
         $grid = $sheet->toArray(null, true, false, false);
 
-        // 收集数据行的姓名（D 列，index 3；跳过表头）
+        // 收集数据行的姓名（D 列，index 3；第6行起，跳过表头与合计行）
         $names = [];
-        for ($i = 2; $i < count($grid); $i++) {
+        for ($i = 5; $i < count($grid); $i++) {
             $n = trim((string)($grid[$i][3] ?? ''));
-            if ($n !== '' && $n !== '姓名') $names[] = $n;
+            if ($n !== '' && $n !== '姓名' && $n !== '合计') $names[] = $n;
         }
         $this->assertSame(['王五', '张三', '李四'], $names, '导出必须严格跟随上传表格行序，不得按部门/岗位/姓名重排');
 
         @unlink($tmp);
     }
 
-    /** 0 口径：导出与页面一致——存值 0 就导出 0，不能回退成格子数 */
+    /** 导出样式与下载模板一致：第3行分区标题、第4行表头、第5行星期、末行合计，0 留空 */
+    public function test_export_matches_template_layout_with_totals_and_blank_zero(): void
+    {
+        DB::table('legacy_json_snapshots')->insert([
+            'file_name' => 'symbols.json',
+            'payload' => json_encode(['items' => [
+                ['symbol' => '√', 'name' => '出勤', 'value' => 1.0, 'category' => '正常', 'in_required' => true, 'in_actual' => true],
+                ['symbol' => '缺', 'name' => '缺卡', 'value' => 1.0, 'category' => '缺卡', 'in_required' => true, 'in_actual' => true],
+            ]], JSON_UNESCAPED_UNICODE),
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('legacy_json_snapshots')->insert([
+            'file_name' => 'calc_rules.json',
+            'payload' => json_encode(['rules' => ['custom_fields' => [
+                ['name' => '高温补贴', 'type' => 'subsidy', 'enabled' => true, 'default' => 0],
+            ]]], JSON_UNESCAPED_UNICODE),
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $this->seedStaff(40, '张三', '正式', null);
+        $this->seedStaff(41, '李四', '正式', null);
+        $daysA = array_fill(0, 30, '√'); $daysA[0] = '缺缺';
+        $daysB = array_fill(0, 30, '√');
+        DB::table('payroll_attendance')->insert([
+            'record_key' => self::YM . '|' . self::PROJ,
+            'year_month' => self::YM, 'project_name' => self::PROJ,
+            'rows' => json_encode([
+                '张三' => ['days' => $daysA, 'req_attend' => 30, 'act_attend' => 30, 'coef' => 1,
+                    'reward' => 100, 'cf_高温补贴' => 0, 'stat_miss' => 2],
+                '李四' => ['days' => $daysB, 'req_attend' => 30, 'act_attend' => 30, 'coef' => 1,
+                    'reward' => 0, 'cf_高温补贴' => 50, 'stat_miss' => 0],
+            ], JSON_UNESCAPED_UNICODE),
+            'locked' => true, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $resp = $this->getJson('/api/attendance/export?ym=' . self::YM . '&project=' . self::PROJ, ['X-Token' => $this->token]);
+        $resp->assertOk();
+        $tmp = tempnam(sys_get_temp_dir(), 'xlsx') . '.xlsx';
+        file_put_contents($tmp, $resp->streamedContent());
+        $grid = IOFactory::load($tmp)->getSheet(0)->toArray(null, true, false, false);
+        @unlink($tmp);
+
+        $headers = $grid[3];
+        $this->assertSame('基本信息', (string) $grid[2][0]);
+        $this->assertSame('出勤统计（系统自动核算，无需填写）', (string) ($grid[2][array_search('应出勤(手填)', $headers, true)] ?? ''));
+        $this->assertSame('星期', (string) ($grid[4][0] ?? ''));
+        $idx = fn($h) => array_search($h, $headers, true);
+        $this->assertNotFalse($idx('应出勤(手填)'));
+        $this->assertNotFalse($idx('是否满勤'));
+        $this->assertNotFalse($idx('高温补贴'));
+        // 数据行第6行起：张三 reward=100，李四 reward=0 留空
+        $rowA = $grid[5]; $rowB = $grid[6]; $total = $grid[7];
+        $this->assertSame('张三', $rowA[$idx('姓名')]);
+        $this->assertEqualsWithDelta(100, $rowA[$idx('月度奖励')], 0.01);
+        $this->assertEqualsWithDelta(2, $rowA[$idx('缺卡(次)')], 0.01);
+        $this->assertSame('是', $rowA[$idx('是否满勤')]);
+        $this->assertTrue($rowA[$idx('高温补贴')] === null || $rowA[$idx('高温补贴')] === '', '0 应留空');
+        $this->assertSame('李四', $rowB[$idx('姓名')]);
+        $this->assertTrue($rowB[$idx('月度奖励')] === null || $rowB[$idx('月度奖励')] === '', '0 应留空');
+        $this->assertEqualsWithDelta(50, $rowB[$idx('高温补贴')], 0.01);
+        // 末行合计
+        $this->assertSame('合计', $total[$idx('姓名')]);
+        $this->assertEqualsWithDelta(60, $total[$idx('应出勤(手填)')], 0.01);
+        $this->assertEqualsWithDelta(60, $total[$idx('实际出勤(天)')], 0.01);
+        $this->assertEqualsWithDelta(2, $total[$idx('缺卡(次)')], 0.01);
+        $this->assertEqualsWithDelta(100, $total[$idx('月度奖励')], 0.01);
+        $this->assertEqualsWithDelta(50, $total[$idx('高温补贴')], 0.01);
+        $this->assertTrue($total[$idx('月度扣罚')] === null || $total[$idx('月度扣罚')] === '', '合计为 0 应留空');
+    }
+
+    /** 0 口径：导出与页面一致——存值 0 就导出为空，不能回退成格子数 */
     public function test_stored_zero_actual_attendance_exports_zero(): void
     {
         DB::table('legacy_json_snapshots')->insert([
@@ -191,8 +265,8 @@ class AttendanceExportLayoutTest extends TestCase
         $grid = $sheet->toArray(null, true, false, false);
         @unlink($tmp);
 
-        $headers = $grid[2];
-        $reqIdx = array_search('应出勤(天)', $headers, true);
+        $headers = $grid[3];
+        $reqIdx = array_search('应出勤(手填)', $headers, true);
         $actIdx = array_search('实际出勤(天)', $headers, true);
         $this->assertNotFalse($reqIdx);
         $this->assertNotFalse($actIdx);
@@ -201,7 +275,11 @@ class AttendanceExportLayoutTest extends TestCase
             if (($row[3] ?? '') === '零出勤') { $dataRow = $row; break; }
         }
         $this->assertNotNull($dataRow, '应能定位到零出勤这一行');
-        $this->assertEqualsWithDelta(0, $dataRow[$reqIdx], 0.001, '应出勤存值 0 应导出 0');
-        $this->assertEqualsWithDelta(0, $dataRow[$actIdx], 0.001, '实际出勤存值 0 应导出 0，不能回退成 30');
+        // 用户口径：导出表格里统计/金额为 0 一律留空，且不能回退成格子数
+        $this->assertTrue($dataRow[$reqIdx] === null || $dataRow[$reqIdx] === '', '应出勤存值 0 应导出为空');
+        $this->assertTrue($dataRow[$actIdx] === null || $dataRow[$actIdx] === '', '实际出勤存值 0 应导出为空，不能回退成 30');
+        // 合计行存在且 0 同样显示为空
+        $totalRow = end($grid);
+        $this->assertSame('合计', (string) ($totalRow[3] ?? ''));
     }
 }

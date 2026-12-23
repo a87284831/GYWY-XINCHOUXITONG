@@ -110,17 +110,17 @@ class AttendanceExportRangeTest extends TestCase
         return $book;
     }
 
-    /** 取某张 Sheet 的数据行姓名（按表头定位姓名列） */
+    /** 取某张 Sheet 的数据行姓名（与下载模板同布局：第4行表头、第6行起数据、末行合计） */
     private function names(Spreadsheet $book, int $sheetIndex = 0): array
     {
         $grid = $book->getSheet($sheetIndex)->toArray(null, true, false, false);
-        $headers = $grid[2] ?? [];
+        $headers = $grid[3] ?? [];
         $nameIdx = array_search('姓名', $headers, true);
         $this->assertNotFalse($nameIdx, '表头应包含姓名列');
         $out = [];
-        for ($i = 3; $i < count($grid); $i++) {
+        for ($i = 5; $i < count($grid); $i++) {
             $v = trim((string) ($grid[$i][$nameIdx] ?? ''));
-            if ($v !== '') $out[] = $v;
+            if ($v !== '' && $v !== '合计') $out[] = $v;
         }
         return $out;
     }
@@ -129,7 +129,7 @@ class AttendanceExportRangeTest extends TestCase
     {
         $book = $this->exportBook($this->adminToken, 'ym=' . self::YM . '&project=all&person_type=manager&mode=merged');
         $this->assertSame(1, $book->getSheetCount());
-        $headers = $book->getSheet(0)->toArray(null, true, false, false)[2];
+        $headers = $book->getSheet(0)->toArray(null, true, false, false)[3];
         $this->assertSame('序号', $headers[0]);
         $this->assertSame('项目', $headers[1], '全部项目合并表必须输出项目列');
         $names = $this->names($book);
@@ -143,7 +143,7 @@ class AttendanceExportRangeTest extends TestCase
     public function test_merged_single_project_case_has_no_project_column(): void
     {
         $book = $this->exportBook($this->adminToken, 'ym=' . self::YM . '&project=' . urlencode('甲项目') . '&person_type=case&mode=merged');
-        $headers = $book->getSheet(0)->toArray(null, true, false, false)[2];
+        $headers = $book->getSheet(0)->toArray(null, true, false, false)[3];
         $this->assertSame('序号', $headers[0]);
         $this->assertSame('部门', $headers[1], '单项目表不输出项目列');
         $this->assertSame(['李甲案'], $this->names($book));

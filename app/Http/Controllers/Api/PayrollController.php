@@ -31,9 +31,12 @@ class PayrollController extends ApiController
         }
         $record = DB::table('payroll_attendance')
             ->where('year_month', $ym)->where('project_name', $project)->first();
+        $editor = $this->attendanceEditorContext();
         if (!$record) {
             return response()->json(['ok' => true, 'ym' => $ym, 'project' => $project,
-                'rows' => [], 'order' => [], 'depts' => [], 'stats' => [], 'locked' => false, 'symbol_warnings' => []]);
+                'rows' => [], 'order' => [], 'depts' => [], 'stats' => [], 'locked' => false, 'symbol_warnings' => [],
+                'symbols' => $editor['symbols'], 'deduction_rules' => $editor['deduction_rules'], 'custom_fields' => $editor['custom_fields'],
+                'row_projects' => [], 'row_names' => [], 'row_edit_blocks' => [], 'can_edit' => false, 'edit_block_reason' => '本月尚无考勤数据']);
         }
         $rows = $this->jsonValue($record->rows) ?: [];
         // 顶部提示条只需未知符号告警：轻量返回，不计算整表统计
@@ -56,6 +59,14 @@ class PayrollController extends ApiController
         // 查看已上传考勤：按人员档案部门排序（同部门保持上传表格行序），并回传部门供页面显示
         $depts = $this->attendanceDeptMap($project, $rows);
         $order = $this->sortNamesByDept(\App\Services\PayrollCalculator::attendanceOrder($record, $rows), $depts);
+        // 在线编辑权限：已归档 / 已有薪资核算结果 / 已锁定 一律只读
+        $blockReason = $this->attendanceEditBlockReason($ym, $project, (bool) $record->locked);
+        $rowProjects = []; $rowNames = []; $rowBlocks = [];
+        foreach ($rows as $name => $att) {
+            $rowProjects[$name] = $project;
+            $rowNames[$name] = $name;
+            $rowBlocks[$name] = $blockReason;
+        }
         return response()->json(['ok' => true, 'ym' => $ym, 'project' => $project,
             'rows' => $this->jsonValue($record->rows),
             'order' => $order,
@@ -63,7 +74,61 @@ class PayrollController extends ApiController
             'stats' => $stats,
             'locked' => (bool) $record->locked,
             'symbol_warnings' => $symbolWarnings,
+            'symbols' => $editor['symbols'],
+            'deduction_rules' => $editor['deduction_rules'],
+            'custom_fields' => $editor['custom_fields'],
+            'row_projects' => $rowProjects,
+            'row_names' => $rowNames,
+            'row_edit_blocks' => $rowBlocks,
+            'can_edit' => $blockReason === '' && count($rows) > 0,
+            'edit_block_reason' => $blockReason,
             'meta' => ['uploaded_at' => $record->updated_at]]);
+    }
+
+    /** 考勤在线编辑所需上下文：符号库元数据、扣款规则、启用的自定义项（与模板/核算同源） */
+    private function attendanceEditorContext(): array
+    {
+        $rules = new \App\Services\CalcRules();
+        $symbols = [];
+        foreach (\App\Services\PayrollCalculator::symbols() as $sym => $meta) {
+            $symbols[] = [
+                'symbol' => (string) $sym,
+                'name' => (string) ($meta['name'] ?? $meta['label'] ?? ''),
+                'category' => (string) ($meta['category'] ?? ''),
+                'in_required' => !empty($meta['in_required']),
+                'in_actual' => !empty($meta['in_actual']),
+                'value' => (float) ($meta['value'] ?? 1),
+                'repeatable' => \App\Services\PayrollCalculator::isRepeatableSymbol($meta),
+            ];
+        }
+        $cf = [];
+        $snap = DB::table('legacy_json_snapshots')->where('file_name', 'calc_rules.json')->first();
+        $payload = $snap ? (json_decode((string) $snap->payload, true) ?: []) : [];
+        foreach (($payload['rules']['custom_fields'] ?? []) as $f) {
+            $nm = trim((string) ($f['name'] ?? ''));
+            if (!empty($f['enabled']) && $nm !== '') $cf[] = $nm;
+        }
+        return [
+            'symbols' => $symbols,
+            'deduction_rules' => [
+                'miss_enabled' => $rules->flag('deduction_rules.miss_punch.enabled', true),
+                'miss_first3' => $rules->num('deduction_rules.miss_punch.first_3', 30),
+                'miss_after3' => $rules->num('deduction_rules.miss_punch.after_3', 50),
+                'late_enabled' => $rules->flag('deduction_rules.late_early.enabled', true),
+                'late_per' => $rules->num('deduction_rules.late_early.per_time', 10),
+            ],
+            'custom_fields' => $cf,
+        ];
+    }
+
+    /** 在线编辑拦截原因：已归档 > 已有薪资核算结果 > 已锁定（空串=可编辑） */
+    private function attendanceEditBlockReason(string $ym, string $project, bool $locked): string
+    {
+        $q = DB::table('payroll_results')->where('year_month', $ym)->where('project_name', $project);
+        if ((clone $q)->where('archived', true)->exists()) return '该月工资已归档，不能修改考勤';
+        if ($q->exists()) return '该月已有薪资核算结果，不能修改考勤（如需修改请先删除当月核算结果）';
+        if ($locked) return '考勤已锁定为最终版本，请先解锁再修改';
+        return '';
     }
 
     /** 考勤查看的部门映射：优先按行内 staff_id，旧数据按同项目姓名兜底 */
@@ -192,15 +257,29 @@ class PayrollController extends ApiController
         });
         $nameCounts = [];
         foreach ($entries as $e) { $nameCounts[$e['name']] = ($nameCounts[$e['name']] ?? 0) + 1; }
-        $rows = []; $stats = []; $depts = [];
+        $editor = $this->attendanceEditorContext();
+        $rows = []; $stats = []; $depts = []; $rowProjects = []; $rowNames = []; $rowBlocks = [];
+        $blockCache = [];
         foreach ($entries as $e) {
             $key = $nameCounts[$e['name']] > 1 ? $e['name'] . '（' . $e['project'] . '）' : $e['name'];
             $rows[$key] = $e['att'];
             $stats[$key] = $e['st'];
             $depts[$key] = $e['dept'] ?? '';
+            $rowProjects[$key] = $e['project'];
+            $rowNames[$key] = $e['name'];
+            if (!isset($blockCache[$e['project']])) {
+                $rec = DB::table('payroll_attendance')->where('record_key', $ym . '|' . $e['project'])->first();
+                $blockCache[$e['project']] = $this->attendanceEditBlockReason($ym, $e['project'], $rec ? (bool) $rec->locked : false);
+            }
+            $rowBlocks[$key] = $blockCache[$e['project']];
         }
+        $firstReason = '';
+        foreach ($rowBlocks as $r) { if ($r !== '') { $firstReason = $r; break; } }
         return response()->json(['ok' => true, 'ym' => $ym, 'project' => $project,
             'rows' => $rows, 'order' => array_keys($rows), 'depts' => $depts, 'stats' => $stats, 'locked' => false,
+            'symbols' => $editor['symbols'], 'deduction_rules' => $editor['deduction_rules'], 'custom_fields' => $editor['custom_fields'],
+            'row_projects' => $rowProjects, 'row_names' => $rowNames, 'row_edit_blocks' => $rowBlocks,
+            'can_edit' => count($rows) > 0 && $firstReason === '', 'edit_block_reason' => $firstReason,
             'meta' => ['uploaded_at' => '']]);
     }
 

@@ -35,7 +35,7 @@
       <div v-else class="hint">流程：先下载模板→项目人力按符号填写→上传。上传校验：姓名必须在本项目人员档案中；符号必须在符号库内（超管可在"考勤符号库设置"维护）；同月重复上传为<b>整表覆盖</b>——新表完全替换旧数据，旧表有而新表没有的人员会被移除；也可先用"删除本项目本月考勤"整块清空后再传。同一天缺卡/迟到/早退多次时，可在当天格子里重复填写该符号（如「□□」= 缺卡 2 次、「迟迟」= 迟到 2 次），模板公式、预览与核算按实际次数累计。</div>
     </div>
     <div class="card">
-      <h3>考勤统计预览</h3>
+      <h3>考勤管理（在线查看 / 修改）</h3>
       <div v-if="viewErr" class="msg err">{{ viewErr }}</div>
       <EmptyState v-else-if="!viewLoaded" icon="clipboard" title="尚未查看考勤" :description="isVirtual ? '点击「查看已上传数据」查看全公司' + projLabel + '的考勤。' : (curStatus.has_data ? '选择项目后点击「查看已上传数据」。' : projLabel + ' ' + ui.month + ' 尚未上传考勤数据，请先下载模板填写并上传。')" />
       <EmptyState v-else-if="!names.length" icon="clipboard" title="暂无考勤数据" :description="projLabel + ' ' + ui.month + ' 暂无考勤数据。'" />
@@ -47,44 +47,99 @@
           <span v-if="view.locked" class="tag" style="background:#fef2f2;color:#dc2626;border-color:#fecaca"><Icon name="lock" /> 已锁定</span>
           <span v-else class="tag">未锁定</span>
         </div>
+        <div v-if="view.edit_block_reason" class="hint" style="margin-bottom:8px;color:#b45309">{{ view.edit_block_reason }}（当前为只读）</div>
+        <div v-if="canEdit" class="row" style="margin-bottom:8px">
+          <button class="btn primary" :disabled="!dirtyCount || saving" @click="attSave">{{ saving ? '保存中…' : ('保存修改' + (dirtyCount ? '（' + dirtyCount + ' 行）' : '')) }}</button>
+          <button class="btn" :disabled="!dirtyCount || saving" @click="cancelEdit">取消修改</button>
+          <span v-if="dirtyCount" class="hint" style="color:#b45309">有 {{ dirtyCount }} 行未保存；保存后实际出勤、各假别/缺卡/迟到早退与迟早/缺卡扣款自动重算</span>
+          <span v-if="unknownCellCount" class="hint" style="color:#dc2626">有 {{ unknownCellCount }} 个格子符号无法识别，请修正后再保存</span>
+        </div>
+        <datalist id="att-sym-list">
+          <option v-for="s in (view.symbols || [])" :key="s.symbol" :value="s.symbol">{{ s.name }}</option>
+        </datalist>
         <div class="table-wrap">
-          <table class="tb">
+          <table class="tb att-edit">
             <thead><tr>
-              <th>姓名</th><th>部门</th><th>职位</th><th>人员状态</th><th>应出勤</th><th>实出勤</th><th>应出勤(符号统计)</th><th>事假</th><th>病假</th><th>产假</th><th>带薪假</th>
-              <th>缺卡</th><th>旷工</th><th>迟到</th><th>早退</th><th>绩效系数</th>
-              <th>奖励</th><th>已发福利</th><th>补发工资</th><th>餐补</th><th>夜班/话费</th><th>职称/证书</th>
-              <th>月度扣罚</th><th>迟早扣款</th><th>缺卡扣款</th><th>其他扣款</th><th>工装扣款</th>
-              <th>养老</th><th>医疗</th><th>失业</th><th>公积金</th><th>大病</th>
+              <th v-if="isVirtual">项目</th>
+              <th>姓名</th><th>部门</th><th>职位</th><th>人员状态</th>
+              <th v-for="d in daysInMonth" :key="d" class="day-col">{{ d }}<div class="wk">{{ weekdayOf(d) }}</div></th>
+              <th>应出勤(手填)</th><th>实际出勤(天)</th><th>月度绩效系数</th><th>是否满勤</th>
+              <th>事假(天)</th><th>病假(天)</th><th>产假(天)</th><th>带薪假(天)</th><th>缺卡(次)</th><th>旷工(天)</th><th>迟到(次)</th><th>早退(次)</th>
+              <th>迟早扣款</th><th>缺卡扣款</th>
+              <th v-for="m in MONEY_COLS" :key="m.key">{{ m.label }}</th>
+              <th v-for="cf in (view.custom_fields || [])" :key="cf">{{ cf }}</th>
+              <th>备注</th>
             </tr></thead>
             <tbody>
-              <tr v-for="n in names" :key="n" :class="{ 'att-hl': hlName === n }" @click="hlName = hlName === n ? '' : n">
-                <td>{{ n }}</td><td>{{ (view.depts || {})[n] || '-' }}</td><td>{{ view.rows[n].position }}</td><td>{{ view.rows[n].status || '-' }}</td>
-                <td class="num">{{ (view.stats[n] || {}).req_attend ?? view.rows[n].req_attend ?? '-' }}</td>
-                <td class="num">{{ (view.stats[n] || {}).act_attend ?? view.rows[n].act_attend ?? '-' }}</td>
-                <td class="num">{{ (view.stats[n] || {}).required_value ?? (view.stats[n] || {}).required }}</td>
-                <td class="num">{{ (view.stats[n] || {}).personal }}</td>
-                <td class="num">{{ (view.stats[n] || {}).sick }}</td>
-                <td class="num">{{ (view.stats[n] || {}).maternity }}</td>
-                <td class="num">{{ (view.stats[n] || {}).paid }}</td>
-                <td class="num">{{ (view.stats[n] || {}).miss }}</td>
-                <td class="num">{{ (view.stats[n] || {}).absent }}</td>
-                <td class="num">{{ (view.stats[n] || {}).late }}</td>
-                <td class="num">{{ (view.stats[n] || {}).early }}</td>
-                <td class="num">{{ fmtEmpty(view.rows[n].coef) }}</td>
-                <td class="num">{{ moneyOrDash(view.rows[n].reward) }}</td><td class="num">{{ moneyOrDash(view.rows[n].welfare) }}</td>
-                <td class="num">{{ moneyOrDash(view.rows[n].backpay) }}</td>
-                <td class="num">{{ moneyOrDash(view.rows[n].meal_sub) }}</td><td class="num">{{ moneyOrDash(view.rows[n].night_sub) }}</td>
-                <td class="num">{{ moneyOrDash(view.rows[n].title_sub) }}</td>
-                <td class="num">{{ moneyOrDash(view.rows[n].punish) }}</td>
-                <td class="num">{{ moneyOrDash((view.stats[n] || {}).late_deduct ?? view.rows[n].late_deduct) }}</td>
-                <td class="num">{{ moneyOrDash((view.stats[n] || {}).miss_deduct ?? view.rows[n].miss_deduct) }}</td>
-                <td class="num">{{ moneyOrDash(view.rows[n].other_deduct) }}</td>
-                <td class="num">{{ moneyOrDash(view.rows[n].uniform_deduct) }}</td>
-                <td class="num">{{ moneyOrDash(view.rows[n].pen) }}</td><td class="num">{{ moneyOrDash(view.rows[n].med) }}</td>
-                <td class="num">{{ moneyOrDash(view.rows[n].une) }}</td><td class="num">{{ moneyOrDash(view.rows[n].house) }}</td>
-                <td class="num">{{ moneyOrDash(view.rows[n].big) }}</td>
+              <tr v-for="key in names" :key="key" :class="{ 'att-hl': hlName === key }">
+                <td v-if="isVirtual">{{ (editRows[key] || {}).project || '-' }}</td>
+                <td @click="hlName = hlName === key ? '' : key">{{ key }}</td>
+                <td>{{ (view.depts || {})[key] || '-' }}</td>
+                <td>{{ view.rows[key].position || '-' }}</td>
+                <td>{{ view.rows[key].status || '-' }}</td>
+                <td v-for="d in daysInMonth" :key="d" class="day-cell">
+                  <input v-if="editableRow(key)" class="cell-in day-in" :value="(editRows[key] || {}).days?.[d - 1] || ''"
+                    :list="'att-sym-list'" maxlength="6" @input="onDayInput(key, d - 1, $event.target.value)" />
+                  <span v-else>{{ (editRows[key] || {}).days?.[d - 1] || '' }}</span>
+                </td>
+                <td class="num">
+                  <input v-if="editableRow(key)" type="number" min="0" step="0.5" class="cell-in num-in" :value="numInput((editRows[key] || {}).req_attend)" @input="onFieldInput(key, 'req_attend', $event.target.value)" />
+                  <span v-else>{{ dashNum((editRows[key] || {}).req_attend) }}</span>
+                </td>
+                <td class="num">{{ dashNum(statsOf(key).act_attend) }}</td>
+                <td class="num">
+                  <input v-if="editableRow(key)" type="number" min="0" step="0.01" class="cell-in num-in" :value="numInput((editRows[key] || {}).coef)" @input="onFieldInput(key, 'coef', $event.target.value)" />
+                  <span v-else>{{ dashNum((editRows[key] || {}).coef) }}</span>
+                </td>
+                <td class="num">{{ fullAttendText(key) }}</td>
+                <td class="num">{{ dashNum(statsOf(key).personal) }}</td>
+                <td class="num">{{ dashNum(statsOf(key).sick) }}</td>
+                <td class="num">{{ dashNum(statsOf(key).maternity) }}</td>
+                <td class="num">{{ dashNum(statsOf(key).paid) }}</td>
+                <td class="num">{{ dashNum(statsOf(key).miss) }}</td>
+                <td class="num">{{ dashNum(statsOf(key).absent) }}</td>
+                <td class="num">{{ dashNum(statsOf(key).late) }}</td>
+                <td class="num">{{ dashNum(statsOf(key).early) }}</td>
+                <td class="num">{{ dashMoney(statsOf(key).late_deduct) }}</td>
+                <td class="num">{{ dashMoney(statsOf(key).miss_deduct) }}</td>
+                <td v-for="m in MONEY_COLS" :key="m.key" class="num">
+                  <input v-if="editableRow(key)" type="number" min="0" step="0.01" class="cell-in num-in" :value="numInput((editRows[key] || {})[m.key])" @input="onFieldInput(key, m.key, $event.target.value)" />
+                  <span v-else>{{ dashMoney((editRows[key] || {})[m.key]) }}</span>
+                </td>
+                <td v-for="cf in (view.custom_fields || [])" :key="cf" class="num">
+                  <input v-if="editableRow(key)" type="number" step="0.01" class="cell-in num-in" :value="numInput((editRows[key] || {})['cf_' + cf])" @input="onFieldInput(key, 'cf_' + cf, $event.target.value)" />
+                  <span v-else>{{ dashMoney((editRows[key] || {})['cf_' + cf]) }}</span>
+                </td>
+                <td>
+                  <input v-if="editableRow(key)" class="cell-in remark-in" :value="(editRows[key] || {}).remark || ''" @input="onFieldInput(key, 'remark', $event.target.value)" />
+                  <span v-else>{{ (editRows[key] || {}).remark || '' }}</span>
+                </td>
               </tr>
             </tbody>
+            <tfoot>
+              <tr class="total-row">
+                <td v-if="isVirtual"></td>
+                <td>合计</td><td></td><td></td><td></td>
+                <td v-for="d in daysInMonth" :key="d"></td>
+                <td class="num">{{ dashNum(totals.req) }}</td>
+                <td class="num">{{ dashNum(totals.act) }}</td>
+                <td class="num">{{ totals.coefCount ? (totals.coefSum / totals.coefCount).toFixed(2) : '—' }}</td>
+                <td></td>
+                <td class="num">{{ dashNum(totals.personal) }}</td>
+                <td class="num">{{ dashNum(totals.sick) }}</td>
+                <td class="num">{{ dashNum(totals.maternity) }}</td>
+                <td class="num">{{ dashNum(totals.paid) }}</td>
+                <td class="num">{{ dashNum(totals.miss) }}</td>
+                <td class="num">{{ dashNum(totals.absent) }}</td>
+                <td class="num">{{ dashNum(totals.late) }}</td>
+                <td class="num">{{ dashNum(totals.early) }}</td>
+                <td class="num">{{ dashMoney(totals.late_deduct) }}</td>
+                <td class="num">{{ dashMoney(totals.miss_deduct) }}</td>
+                <td v-for="m in MONEY_COLS" :key="m.key" class="num">{{ dashMoney(totals.money[m.key]) }}</td>
+                <td v-for="cf in (view.custom_fields || [])" :key="cf" class="num">{{ dashMoney(totals.cf['cf_' + cf]) }}</td>
+                <td></td>
+              </tr>
+            </tfoot>
           </table>
         </div>
       </template>
@@ -98,7 +153,7 @@ import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { api, download } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
-import { moneyOrDash, fmtEmpty } from '@/utils/format'
+import { money } from '@/utils/format'
 import { toast } from '@/utils/toast'
 import { VIRTUAL_ATT_GROUPS, isVirtualAttGroup, attProjectLabel, attBlockedAction, normalizeAttendanceStatus, pickAttendanceStatus, allProjectsLocked } from './attendanceGroups'
 import { buildAttendanceErrorNotice, buildAttendancePreviewNotice, buildAttendanceBusyNotice } from './attendanceNotice'
@@ -106,6 +161,16 @@ import ResultNotice from './ResultNotice.vue'
 import AttendanceAttachments from './AttendanceAttachments.vue'
 import Icon from '@/components/Icon.vue'
 import EmptyState from '@/components/EmptyState.vue'
+
+const MONEY_COLS = [
+  { key: 'reward', label: '月度奖励' }, { key: 'welfare', label: '已发福利/奖励' }, { key: 'backpay', label: '补发工资' },
+  { key: 'meal_sub', label: '餐补' }, { key: 'night_sub', label: '夜班/话费补贴' }, { key: 'title_sub', label: '职称/证书补贴' },
+  { key: 'punish', label: '月度扣罚' }, { key: 'other_deduct', label: '其他扣款' }, { key: 'uniform_deduct', label: '工装扣款' },
+  { key: 'pen', label: '养老保险' }, { key: 'med', label: '医疗保险' }, { key: 'une', label: '失业保险' },
+  { key: 'house', label: '住房公积金' }, { key: 'big', label: '大病' },
+]
+const CAT_KEYS = { 事假: 'personal', 病假: 'sick', 产假: 'maternity', 年假调休: 'paid', 缺卡: 'miss', 旷工: 'absent', 迟到: 'late', 早退: 'early' }
+const SYM_ALIAS = { '∨': '√', V: '√', v: '√', '✓': '√', '✔': '√' }
 
 const auth = useAuthStore()
 const ui = useUiStore()
@@ -128,16 +193,70 @@ const viewErr = ref('')
 const attLocked = ref(false)
 const attReload = ref(0)
 const hlName = ref('')
-// 当月各项目考勤块状态（/api/attendance/status），控制查看/锁定/导出按钮的启用：
-// 所有项目与虚拟选项口径统一——无考勤块（未上传）时三按钮置灰，上传成功后放行
-// null = 尚未加载/查询失败（此时保守放行，避免状态接口故障把正常操作锁死）；
-// 已加载为 { projects: [...], virtual: { __managers__: bool, __case__: bool } }
 const statusList = ref(null)
-// 顶部未知符号提示条：接口返回 symbol_warnings 非空才显示；关闭只保留本次会话，切换月份/项目重新判断
 const symbolWarnings = ref([])
 const warnClosed = ref(false)
 const symbolWarnCount = computed(() => symbolWarnings.value.reduce((n, w) => n + (Number(w.count) || 1), 0))
 const showSymbolWarn = computed(() => symbolWarnCount.value > 0 && !warnClosed.value)
+
+// ===== 在线编辑状态 =====
+const editRows = ref({})
+const dirtyKeys = ref({})
+const saving = ref(false)
+const dirtyCount = computed(() => Object.values(dirtyKeys.value).filter(Boolean).length)
+const daysInMonth = computed(() => {
+  const m = /^(\d{4})-(\d{2})$/.exec(ui.month || '')
+  return m ? new Date(Number(m[1]), Number(m[2]), 0).getDate() : 31
+})
+function weekdayOf(d) {
+  const m = /^(\d{4})-(\d{2})$/.exec(ui.month || '')
+  if (!m) return ''
+  return ['日', '一', '二', '三', '四', '五', '六'][new Date(Number(m[1]), Number(m[2]) - 1, d).getDay()]
+}
+
+const symbolMap = computed(() => {
+  const map = {}
+  for (const s of (view.value.symbols || [])) map[s.symbol] = s
+  return map
+})
+// 与后端 PayrollCalculator::daySymbol 同口径：单符号/按次符号同符号重复（□□=2次）
+function daySymbol(cell) {
+  const raw = String(cell ?? '').trim()
+  if (!raw) return null
+  const exact = symbolMap.value[raw] || symbolMap.value[SYM_ALIAS[raw]]
+  if (exact) return [exact, 1]
+  const chars = Array.from(raw)
+  if (chars.length < 2) return null
+  const first = symbolMap.value[chars[0]] || symbolMap.value[SYM_ALIAS[chars[0]]]
+  if (!first || !first.repeatable) return null
+  if (!chars.every((c) => c === chars[0])) return null
+  return [first, chars.length]
+}
+function computeRowStats(att) {
+  const s = { required: 0, required_value: 0, attend: 0, act_attend: 0, personal: 0, sick: 0, maternity: 0, paid: 0, miss: 0, absent: 0, late: 0, early: 0, unknown: 0, req_attend: 0 }
+  for (const cell of (att.days || [])) {
+    if (!String(cell ?? '').trim()) continue
+    const parsed = daySymbol(cell)
+    if (!parsed) { s.unknown++; continue }
+    const [meta, cnt] = parsed
+    if (meta.in_required) { s.required += 1; s.required_value += Number(meta.value ?? 1) }
+    if (meta.in_actual) s.attend += Number(meta.value ?? 1)
+    const k = CAT_KEYS[meta.category]
+    if (k) s[k] += cnt
+  }
+  const req = Number(att.req_attend)
+  s.req_attend = Number.isFinite(req) ? req : 0
+  s.act_attend = Math.round(s.attend * 100) / 100
+  const rules = view.value.deduction_rules || {}
+  const miss = s.miss
+  s.miss_deduct = rules.miss_enabled
+    ? Math.round((Math.min(miss, 3) * Number(rules.miss_first3 || 0) + Math.max(0, miss - 3) * Number(rules.miss_after3 || 0)) * 100) / 100
+    : 0
+  s.late_deduct = rules.late_enabled
+    ? Math.round((s.late + s.early) * Number(rules.late_per || 0) * 100) / 100
+    : 0
+  return s
+}
 
 // 行序按后端 order（上传表格行序）渲染；旧数据无 order 时退回对象键序
 const names = computed(() => {
@@ -151,11 +270,9 @@ const names = computed(() => {
   return out
 })
 const curStatus = computed(() => pickAttendanceStatus(statusList.value, curProj.value, attLocked.value))
-// 超管一键锁定/解锁全部项目：本月有已上传考勤的项目才可用；全部已锁定时按钮切为解锁
 const hasAnyAtt = computed(() => ((statusList.value && statusList.value.projects) || []).some((p) => p.has_data))
 const allLocked = computed(() => allProjectsLocked((statusList.value && statusList.value.projects) || []))
 const blockReason = computed(() => (action) => attBlockedAction({ isVirtual: isVirtual.value, hasData: !!curStatus.value.has_data, action }))
-// 删除按钮三视角文案：项目账号/管理员删具体项目 = 清空该块；管理员虚拟组 = 全公司剔除该类人员行
 const deleteBtnText = computed(() => (isVirtual.value ? `删除全公司本月${projLabel.value}考勤` : `删除本项目本月考勤`))
 const deleteBtnTitle = computed(() => {
   if (!curStatus.value.has_data) {
@@ -166,13 +283,173 @@ const deleteBtnTitle = computed(() => {
     : '清空本项目本月全部考勤行（只想修正数据可直接重新上传，整表覆盖）'
 })
 
+function editableRow(key) {
+  const blocks = view.value.row_edit_blocks || {}
+  return !blocks[key]
+}
+const canEdit = computed(() => !!view.value.can_edit && names.value.some((k) => editableRow(k)))
+
+const rowComputed = computed(() => {
+  const out = {}
+  for (const key of names.value) {
+    const att = editRows.value[key]
+    if (att) out[key] = computeRowStats(att)
+  }
+  return out
+})
+// 可编辑行用实时计算结果；只读行（已锁定/已有核算结果/已归档）用后端存值，保持与工资核算一致
+function statsOf(key) {
+  if (editableRow(key)) return rowComputed.value[key] || {}
+  const s = (view.value.stats || {})[key] || {}
+  return {
+    ...s,
+    act_attend: s.act_attend ?? s.attend ?? 0,
+    req_attend: s.req_attend ?? 0,
+    miss_deduct: s.miss_deduct ?? 0,
+    late_deduct: s.late_deduct ?? 0,
+  }
+}
+const unknownCellCount = computed(() => {
+  let n = 0
+  for (const key of names.value) {
+    if (editableRow(key)) n += Number((rowComputed.value[key] || {}).unknown || 0)
+  }
+  return n
+})
+const totals = computed(() => {
+  const t = { req: 0, act: 0, personal: 0, sick: 0, maternity: 0, paid: 0, miss: 0, absent: 0, late: 0, early: 0, late_deduct: 0, miss_deduct: 0, coefSum: 0, coefCount: 0, money: {}, cf: {} }
+  for (const m of MONEY_COLS) t.money[m.key] = 0
+  for (const cf of (view.value.custom_fields || [])) t.cf['cf_' + cf] = 0
+  for (const key of names.value) {
+    const att = editRows.value[key] || {}
+    const st = statsOf(key)
+    t.req += Number(att.req_attend) || 0
+    t.act += Number(st.act_attend ?? st.attend) || 0
+    for (const k of ['personal', 'sick', 'maternity', 'paid', 'miss', 'absent', 'late', 'early', 'late_deduct', 'miss_deduct']) {
+      t[k] += Number(st[k]) || 0
+    }
+    if (att.coef !== '' && att.coef !== null && att.coef !== undefined && Number.isFinite(Number(att.coef))) {
+      t.coefSum += Number(att.coef); t.coefCount += 1
+    }
+    for (const m of MONEY_COLS) t.money[m.key] += Number(att[m.key]) || 0
+    for (const cf of (view.value.custom_fields || [])) t.cf['cf_' + cf] += Number(att['cf_' + cf]) || 0
+  }
+  return t
+})
+
+function dashNum(v) {
+  if (v === null || v === undefined || v === '') return '—'
+  const n = Number(v)
+  if (!Number.isFinite(n) || Math.abs(n) < 0.00001) return '—'
+  return n
+}
+function dashMoney(v) {
+  if (v === null || v === undefined || v === '') return '—'
+  const n = Number(v)
+  if (!Number.isFinite(n) || Math.abs(n) < 0.00001) return '—'
+  return money(n)
+}
+function numInput(v) {
+  if (v === null || v === undefined || v === '') return ''
+  const n = Number(v)
+  return Number.isFinite(n) && Math.abs(n) < 0.00001 ? '' : v
+}
+function fullAttendText(key) {
+  const att = editRows.value[key] || {}
+  const req = Number(att.req_attend)
+  if (!Number.isFinite(req) || req <= 0) return '—'
+  const st = statsOf(key)
+  return Number(st.act_attend ?? st.attend ?? 0) >= req ? '是' : '否'
+}
+
+function initEditRows() {
+  const rows = view.value.rows || {}
+  const out = {}
+  for (const key of names.value) {
+    const r = rows[key] || {}
+    const st = (view.value.stats || {})[key] || {}
+    const att = {
+      name: (view.value.row_names || {})[key] || key,
+      project: (view.value.row_projects || {})[key] || view.value.project || '',
+      staff_id: r.staff_id || 0,
+      days: Array.from({ length: 31 }, (_, i) => (r.days && r.days[i] != null) ? String(r.days[i]) : ''),
+      req_attend: r.req_attend ?? st.required_value ?? '',
+      coef: r.coef ?? '',
+      remark: r.remark ?? '',
+    }
+    for (const m of MONEY_COLS) att[m.key] = r[m.key] ?? ''
+    for (const cf of (view.value.custom_fields || [])) att['cf_' + cf] = r['cf_' + cf] ?? ''
+    out[key] = att
+  }
+  editRows.value = out
+  dirtyKeys.value = {}
+}
+function markDirty(key) { dirtyKeys.value = { ...dirtyKeys.value, [key]: true } }
+function onDayInput(key, idx, val) {
+  if (!editRows.value[key]) return
+  editRows.value[key].days[idx] = val
+  markDirty(key)
+}
+function onFieldInput(key, field, val) {
+  if (!editRows.value[key]) return
+  editRows.value[key][field] = val
+  markDirty(key)
+}
+function cancelEdit() {
+  initEditRows()
+  toast('已取消未保存的修改')
+}
+
+async function attSave() {
+  const keys = Object.keys(dirtyKeys.value).filter((k) => dirtyKeys.value[k])
+  if (!keys.length) return
+  const payloadRows = []
+  for (const key of keys) {
+    const att = editRows.value[key]
+    if (!editableRow(key)) { alert(`${key} 当前不可修改`); return }
+    for (let i = 0; i < 31; i++) {
+      const v = String(att.days[i] || '').trim()
+      if (v && !daySymbol(v)) { alert(`${key} 第${i + 1}日符号无效：${v}`); return }
+    }
+    if (!(Number(att.req_attend) > 0)) { alert(`${key}：应出勤(手填)必须填写大于 0 的天数`); return }
+    const row = {
+      name: att.name, project: att.project, staff_id: att.staff_id,
+      days: att.days.map((v) => String(v || '').trim()),
+      req_attend: att.req_attend, coef: att.coef, remark: att.remark,
+    }
+    for (const m of MONEY_COLS) row[m.key] = att[m.key]
+    for (const cf of (view.value.custom_fields || [])) row['cf_' + cf] = att['cf_' + cf]
+    for (const m of MONEY_COLS) {
+      const v = att[m.key]
+      if (v !== '' && v !== null && v !== undefined && (!Number.isFinite(Number(v)) || Number(v) < 0)) { alert(`${key}：${m.label} 必须为非负数字或留空`); return }
+    }
+    for (const cf of (view.value.custom_fields || [])) {
+      const v = att['cf_' + cf]
+      if (v !== '' && v !== null && v !== undefined && !Number.isFinite(Number(v))) { alert(`${key}：${cf} 必须为数字或留空`); return }
+    }
+    payloadRows.push(row)
+  }
+  saving.value = true
+  try {
+    const r = await api('/api/attendance/save', { body: { ym: ui.month, project: curProj.value, rows: payloadRows } })
+    toast(`已保存 ${r.updated || payloadRows.length} 行考勤，统计与扣款已自动重算`)
+    dirtyKeys.value = {}
+    await refreshStatus()
+    await refreshWarnings()
+    await attView()
+  } catch (e) {
+    alert(e.message)
+  } finally {
+    saving.value = false
+  }
+}
+
 async function refreshStatus() {
   try {
     const data = await api(`/api/attendance/status?ym=${ui.month}`)
     statusList.value = normalizeAttendanceStatus(data)
     attLocked.value = !!curStatus.value.locked
   } catch (e) {
-    // 状态查询失败不锁死操作：回到"未知=放行"，由各功能接口自身鉴权/报错
     statusList.value = null
   }
 }
@@ -183,7 +460,6 @@ async function refreshWarnings() {
     const d = await api(`/api/attendance?ym=${ui.month}&project=${encodeURIComponent(curProj.value)}&warnings_only=1`)
     symbolWarnings.value = (d && d.symbol_warnings) || []
   } catch (e) {
-    // 告警查询失败不影响主流程
     symbolWarnings.value = []
   }
 }
@@ -192,7 +468,6 @@ async function attTemplate() {
   download(`/api/attendance/template?ym=${ui.month}&project=${encodeURIComponent(curProj.value)}`, `考勤表模板_${projLabel.value}_${ui.month}.xlsx`)
 }
 
-// 上传：先 dry_run 校验出预览，再确认正式上传（复刻 attUpload/attUploadConfirm 两段式）
 async function attUpload(e) {
   const f = e.target.files[0]
   if (!f) return
@@ -215,23 +490,14 @@ async function attDryRun(f) {
   if (forceStats.value) form.append('force_stats', '1')
   try {
     const r = await api('/api/attendance/upload', { form })
-    // 防御：后端返回非预期结构时不让提示区失去落点
     if (!r || typeof r !== 'object' || !('names' in r)) {
       throw new Error(r && r.error ? r.error : '校验失败：服务端返回数据异常，请重试或联系管理员')
     }
     attNotice.value = buildAttendancePreviewNotice(r, {
-      mode: 'preview',
-      context: noticeContext(f),
-      isVirtual: isVirtual.value,
-      ym: ui.month,
-      forceStats: forceStats.value,
+      mode: 'preview', context: noticeContext(f), isVirtual: isVirtual.value, ym: ui.month, forceStats: forceStats.value,
     })
   } catch (e2) {
-    // 统计列与格子数不一致：默认拒绝，并按需给出"仍然上传"的显式覆盖入口
-    attNotice.value = buildAttendanceErrorNotice(e2, {
-      context: noticeContext(f),
-      forceStats: forceStats.value,
-    })
+    attNotice.value = buildAttendanceErrorNotice(e2, { context: noticeContext(f), forceStats: forceStats.value })
     if (!attNotice.value.actions.force) pendingFile.value = null
   }
 }
@@ -247,11 +513,7 @@ async function attUploadConfirm() {
   try {
     const r = await api('/api/attendance/upload', { form })
     attNotice.value = buildAttendancePreviewNotice(r, {
-      mode: 'uploaded',
-      context: noticeContext(pendingFile.value),
-      isVirtual: isVirtual.value,
-      ym: ui.month,
-      forceStats: forceStats.value,
+      mode: 'uploaded', context: noticeContext(pendingFile.value), isVirtual: isVirtual.value, ym: ui.month, forceStats: forceStats.value,
     })
     pendingFile.value = null
     forceStats.value = false
@@ -269,7 +531,6 @@ async function attUploadConfirm() {
 async function attView() {
   viewErr.value = ''
   try {
-    // 单项目与虚拟汇总选项统一入口：虚拟组由后端聚合（按月 categoryMap 分类，与核算同口径）
     const data = await api(`/api/attendance?ym=${ui.month}&project=${encodeURIComponent(curProj.value)}`)
     if (isVirtual.value && (!data.rows || Object.keys(data.rows).length === 0)) {
       viewErr.value = `全公司暂无${projLabel.value}的考勤数据`
@@ -281,13 +542,14 @@ async function attView() {
     attLocked.value = !!data.locked
     if (data.symbol_warnings) symbolWarnings.value = data.symbol_warnings
     hlName.value = ''
+    initEditRows()
   } catch (e) { viewErr.value = e.message }
 }
 
 async function attLock() {
   const willLock = !attLocked.value
   if (willLock) {
-    if (!confirm(`确认锁定 ${curProj.value} ${ui.month} 考勤为最终版本？\n锁定后不能重传或删除。`)) return
+    if (!confirm(`确认锁定 ${curProj.value} ${ui.month} 考勤为最终版本？\n锁定后不能重传、删除或在线修改。`)) return
   } else {
     if (!confirm(`确认解锁 ${curProj.value} ${ui.month} 考勤？`)) return
   }
@@ -328,20 +590,19 @@ async function attDelete() {
     await refreshStatus()
     await refreshWarnings()
     viewLoaded.value = false
-      view.value = { rows: {}, stats: {}, meta: {}, depts: {} }
+    view.value = { rows: {}, stats: {}, meta: {}, depts: {} }
+    editRows.value = {}
+    dirtyKeys.value = {}
     attReload.value++
   } catch (e) { alert(e.message) }
 }
 
-// 导出：单项目 prompt 选人员类型；虚拟汇总选项类别固定 → 直接 fetch 下载
 async function attExport() {
-  // 虚拟汇总选项类别固定（后端强制映射），无需再选人员类型
   let typeValue = ''
   let typeText = '全部人员'
   if (isVirtual.value) {
     typeText = projLabel.value
   } else {
-    // 总部人员不在考勤导出选项内（物业总部考勤走"项目=物业总部"整体导出，不按人员类型细分）
     const types = [['', '全部人员'], ['管理人员', '管理人员'], ['基层人员', '基层人员'], ['案场人员', '案场人员']]
     const sel = prompt('导出哪种人员？\n' + types.map((t, i) => `${i}=${t[1]}`).join('  '), '0')
     if (sel === null) return
@@ -391,8 +652,15 @@ function onMonthChange() {
 }
 
 watch(() => ui.month, onMonthChange)
-// 切换项目/汇总选项时清空旧预览，避免把甲项目数据误当乙项目（按钮状态由 status+curProj 派生，无需额外刷新）
-watch(curProj, () => { viewLoaded.value = false; viewErr.value = ''; attNotice.value = null; attLocked.value = !!curStatus.value.locked; refreshWarnings() })
+watch(curProj, () => {
+  viewLoaded.value = false
+  viewErr.value = ''
+  attNotice.value = null
+  attLocked.value = !!curStatus.value.locked
+  editRows.value = {}
+  dirtyKeys.value = {}
+  refreshWarnings()
+})
 watch(() => auth.projects, (v) => { if (!isProj.value && !attProj.value && v.length) attProj.value = v[0] })
 
 onMounted(() => {
@@ -404,3 +672,17 @@ onMounted(() => {
 
 onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
 </script>
+
+<style scoped>
+.att-edit .cell-in { width: 100%; box-sizing: border-box; border: 1px solid transparent; background: transparent; padding: 2px 3px; font-size: 12px; text-align: center; border-radius: 3px; }
+.att-edit .cell-in:hover { border-color: #cbd5e1; }
+.att-edit .cell-in:focus { border-color: #2563eb; background: #fff; outline: none; }
+.att-edit .num-in { width: 58px; text-align: right; }
+.att-edit .day-in { width: 28px; padding: 2px 0; }
+.att-edit .remark-in { min-width: 90px; text-align: left; }
+.att-edit .day-col { min-width: 26px; text-align: center; }
+.att-edit .wk { font-size: 10px; color: #94a3b8; font-weight: normal; }
+.att-edit th, .att-edit td { white-space: nowrap; }
+.att-edit .day-cell { padding: 0 1px; }
+.att-edit .total-row td { font-weight: bold; background: #f2f2f2; border-top: 2px solid #cbd5e1; }
+</style>

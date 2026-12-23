@@ -493,7 +493,7 @@ class StoredAttendanceAnchorTest extends TestCase
         $names = [];
         foreach ($grid as $row) {
             $n = trim((string) ($row[3] ?? ''));
-            if ($n !== '' && $n !== '姓名') $names[] = $n;
+            if ($n !== '' && $n !== '姓名' && $n !== '合计') $names[] = $n;
         }
         $this->assertSame(['王五', '张三', '李四'], $names, '导出必须保持上传表格行序');
     }
