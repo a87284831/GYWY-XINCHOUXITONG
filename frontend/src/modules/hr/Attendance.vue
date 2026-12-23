@@ -60,8 +60,12 @@
         <div class="table-wrap">
           <table class="tb att-edit">
             <thead><tr>
-              <th v-if="isVirtual">项目</th>
-              <th>姓名</th><th>部门</th><th>职位</th><th>人员状态</th>
+              <th class="sticky-col" :style="stickyStyle('idx')">序号</th>
+              <th v-if="isVirtual" class="sticky-col" :style="stickyStyle('project')">项目</th>
+              <th class="sticky-col" :style="stickyStyle('dept')">部门</th>
+              <th class="sticky-col" :style="stickyStyle('position')">岗位</th>
+              <th class="sticky-col last-sticky" :style="stickyStyle('name')">姓名</th>
+              <th>员工状态</th><th>入职日期</th>
               <th v-for="d in daysInMonth" :key="d" class="day-col">{{ d }}<div class="wk">{{ weekdayOf(d) }}</div></th>
               <th>应出勤(手填)</th><th>实际出勤(天)</th><th>月度绩效系数</th><th>是否满勤</th>
               <th>事假(天)</th><th>病假(天)</th><th>产假(天)</th><th>带薪假(天)</th><th>缺卡(次)</th><th>旷工(天)</th><th>迟到(次)</th><th>早退(次)</th>
@@ -71,12 +75,14 @@
               <th>备注</th>
             </tr></thead>
             <tbody>
-              <tr v-for="key in names" :key="key" :class="{ 'att-hl': hlName === key }">
-                <td v-if="isVirtual">{{ (editRows[key] || {}).project || '-' }}</td>
-                <td @click="hlName = hlName === key ? '' : key">{{ key }}</td>
-                <td>{{ (view.depts || {})[key] || '-' }}</td>
-                <td>{{ view.rows[key].position || '-' }}</td>
+              <tr v-for="(key, rowIdx) in names" :key="key" :class="{ 'att-hl': hlName === key }">
+                <td class="sticky-col" :style="stickyStyle('idx')">{{ rowIdx + 1 }}</td>
+                <td v-if="isVirtual" class="sticky-col" :style="stickyStyle('project')">{{ (editRows[key] || {}).project || '-' }}</td>
+                <td class="sticky-col" :style="stickyStyle('dept')">{{ (view.depts || {})[key] || '-' }}</td>
+                <td class="sticky-col" :style="stickyStyle('position')">{{ view.rows[key].position || '-' }}</td>
+                <td class="sticky-col last-sticky" :style="stickyStyle('name')" @click="hlName = hlName === key ? '' : key">{{ key }}</td>
                 <td>{{ view.rows[key].status || '-' }}</td>
+                <td>{{ (view.hire_dates || {})[key] || '-' }}</td>
                 <td v-for="d in daysInMonth" :key="d" class="day-cell">
                   <input v-if="editableRow(key)" class="cell-in day-in" :value="(editRows[key] || {}).days?.[d - 1] || ''"
                     :list="'att-sym-list'" maxlength="6" @input="onDayInput(key, d - 1, $event.target.value)" />
@@ -118,8 +124,12 @@
             </tbody>
             <tfoot>
               <tr class="total-row">
-                <td v-if="isVirtual"></td>
-                <td>合计</td><td></td><td></td><td></td>
+                <td class="sticky-col" :style="stickyStyle('idx')"></td>
+                <td v-if="isVirtual" class="sticky-col" :style="stickyStyle('project')"></td>
+                <td class="sticky-col" :style="stickyStyle('dept')"></td>
+                <td class="sticky-col" :style="stickyStyle('position')"></td>
+                <td class="sticky-col last-sticky" :style="stickyStyle('name')">合计</td>
+                <td></td><td></td>
                 <td v-for="d in daysInMonth" :key="d"></td>
                 <td class="num">{{ dashNum(totals.req) }}</td>
                 <td class="num">{{ dashNum(totals.act) }}</td>
@@ -171,6 +181,8 @@ const MONEY_COLS = [
 ]
 const CAT_KEYS = { 事假: 'personal', 病假: 'sick', 产假: 'maternity', 年假调休: 'paid', 缺卡: 'miss', 旷工: 'absent', 迟到: 'late', 早退: 'early' }
 const SYM_ALIAS = { '∨': '√', V: '√', v: '√', '✓': '√', '✔': '√' }
+// 横向滚动时冻结到姓名列：基础信息列固定宽度，左侧偏移按列顺序累加（虚拟组多一列「项目」）
+const STICKY_W = { idx: 44, project: 92, dept: 96, position: 96, name: 84 }
 
 const auth = useAuthStore()
 const ui = useUiStore()
@@ -180,6 +192,19 @@ const isAdmin = computed(() => auth.user && auth.user.role === 'admin')
 const curProj = computed(() => (isProj.value ? auth.user.project : attProj.value))
 const isVirtual = computed(() => isVirtualAttGroup(curProj.value))
 const projLabel = computed(() => attProjectLabel(curProj.value))
+function stickyLeft(kind) {
+  const order = isVirtual.value ? ['idx', 'project', 'dept', 'position', 'name'] : ['idx', 'dept', 'position', 'name']
+  let x = 0
+  for (const k of order) {
+    if (k === kind) return x
+    x += STICKY_W[k]
+  }
+  return 0
+}
+function stickyStyle(kind) {
+  const w = STICKY_W[kind] + 'px'
+  return { left: stickyLeft(kind) + 'px', width: w, minWidth: w, maxWidth: w }
+}
 
 const attProj = ref(auth.projects[0] || '')
 const fileEl = ref(null)
@@ -685,4 +710,7 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
 .att-edit th, .att-edit td { white-space: nowrap; }
 .att-edit .day-cell { padding: 0 1px; }
 .att-edit .total-row td { font-weight: bold; background: #f2f2f2; border-top: 2px solid #cbd5e1; }
+.att-edit .total-row td.sticky-col { background: #f2f2f2; }
+.att-edit th.sticky-col, .att-edit td.sticky-col { box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; }
+.att-edit .last-sticky { box-shadow: 2px 0 5px rgba(15, 23, 42, 0.12); }
 </style>

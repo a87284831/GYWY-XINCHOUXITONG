@@ -123,6 +123,7 @@ class AttendanceOnlineEditTest extends TestCase
         $this->assertNotEmpty($resp->json('symbols'));
         $this->assertSame(30, $resp->json('deduction_rules.late_per'));
         $this->assertSame(['高温补贴'], $resp->json('custom_fields'));
+        $this->assertSame('2025-01-01', $resp->json('hire_dates.张三'));
         $this->assertSame(self::PROJ, $resp->json('row_projects.张三'));
         $this->assertSame('张三', $resp->json('row_names.张三'));
         $this->assertSame('', $resp->json('row_edit_blocks.张三'));

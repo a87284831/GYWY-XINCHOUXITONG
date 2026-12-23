@@ -34,7 +34,7 @@ class PayrollController extends ApiController
         $editor = $this->attendanceEditorContext();
         if (!$record) {
             return response()->json(['ok' => true, 'ym' => $ym, 'project' => $project,
-                'rows' => [], 'order' => [], 'depts' => [], 'stats' => [], 'locked' => false, 'symbol_warnings' => [],
+                'rows' => [], 'order' => [], 'depts' => [], 'hire_dates' => [], 'stats' => [], 'locked' => false, 'symbol_warnings' => [],
                 'symbols' => $editor['symbols'], 'deduction_rules' => $editor['deduction_rules'], 'custom_fields' => $editor['custom_fields'],
                 'row_projects' => [], 'row_names' => [], 'row_edit_blocks' => [], 'can_edit' => false, 'edit_block_reason' => '本月尚无考勤数据']);
         }
@@ -56,8 +56,9 @@ class PayrollController extends ApiController
         foreach ($rows as $name => $attendance) {
             $stats[$name] = $this->attendanceRowStats($attendance, $symbols, $missEnabled, $missFirst3, $missAfter3, $lateEnabled, $latePer);
         }
-        // 查看已上传考勤：按人员档案部门排序（同部门保持上传表格行序），并回传部门供页面显示
+        // 查看已上传考勤：按人员档案部门排序（同部门保持上传表格行序），并回传部门/入职日期供页面显示
         $depts = $this->attendanceDeptMap($project, $rows);
+        $hireDates = $this->attendanceHireDates($project, $rows);
         $order = $this->sortNamesByDept(\App\Services\PayrollCalculator::attendanceOrder($record, $rows), $depts);
         // 在线编辑权限：已归档 / 已有薪资核算结果 / 已锁定 一律只读
         $blockReason = $this->attendanceEditBlockReason($ym, $project, (bool) $record->locked);
@@ -71,6 +72,7 @@ class PayrollController extends ApiController
             'rows' => $this->jsonValue($record->rows),
             'order' => $order,
             'depts' => $depts,
+            'hire_dates' => $hireDates,
             'stats' => $stats,
             'locked' => (bool) $record->locked,
             'symbol_warnings' => $symbolWarnings,
@@ -152,6 +154,27 @@ class PayrollController extends ApiController
         return $out;
     }
 
+    /** 考勤查看的入职日期映射：优先按行内 staff_id，旧数据按同项目姓名兜底 */
+    private function attendanceHireDates(string $project, array $rows): array
+    {
+        $staff = DB::table('payroll_staff')->where('project_name', $project)->where('deleted', false)
+            ->get(['legacy_id', 'name', 'hire_date']);
+        $byId = []; $byName = [];
+        foreach ($staff as $s) {
+            $hd = $s->hire_date ? substr((string) $s->hire_date, 0, 10) : '';
+            $byId[(int) $s->legacy_id] = $hd;
+            if (!isset($byName[$s->name])) $byName[$s->name] = $hd;
+        }
+        $out = [];
+        foreach ($rows as $name => $att) {
+            $sid = is_array($att) ? ($att['staff_id'] ?? null) : null;
+            $out[$name] = $sid !== null && isset($byId[(int) $sid])
+                ? $byId[(int) $sid]
+                : ($byName[$name] ?? '');
+        }
+        return $out;
+    }
+
     /** 按部门稳定排序：空部门排最后，同部门保持原行序（PHP 8 usort 稳定） */
     private function sortNamesByDept(array $names, array $depts): array
     {
@@ -202,17 +225,20 @@ class PayrollController extends ApiController
                 $q->where(function ($qq) { $qq->where('status', '!=', '离职')->whereNull('resign_date'); })
                   ->orWhere('resign_date', '>=', $ym . '-01');
             })
-            ->get(['legacy_id', 'name', 'project_name', 'dept_path'])
+            ->get(['legacy_id', 'name', 'project_name', 'dept_path', 'hire_date'])
             ->filter(function ($p) use ($catMap, $category) {
                 if (($catMap[(int) $p->legacy_id] ?? 'staff') !== $category) return false;
                 return !($category === 'manager' && $p->project_name === \App\Services\PayrollCalculator::HQ_PROJECT);
             })->values();
-        $byProject = []; $deptById = []; $deptByKey = [];
+        $byProject = []; $deptById = []; $deptByKey = []; $hireById = []; $hireByKey = [];
         foreach ($staff as $p) {
             $byProject[$p->project_name][$p->name] = true;
             $dept = \App\Services\PayrollCalculator::deptName($p->dept_path ?? null, (string) $p->project_name);
             $deptById[(int) $p->legacy_id] = $dept;
             $deptByKey[$p->project_name . '|' . $p->name] = $dept;
+            $hd = $p->hire_date ? substr((string) $p->hire_date, 0, 10) : '';
+            $hireById[(int) $p->legacy_id] = $hd;
+            $hireByKey[$p->project_name . '|' . $p->name] = $hd;
         }
 
         $symbols = \App\Services\PayrollCalculator::symbols();
@@ -234,6 +260,7 @@ class PayrollController extends ApiController
                 if (!isset($namesInProj[$name])) continue;
                 $entries[] = ['name' => $name, 'project' => $proj, 'att' => $attendance,
                     'dept' => $deptById[(int) ($attendance['staff_id'] ?? 0)] ?? ($deptByKey[$proj . '|' . $name] ?? ''),
+                    'hire' => $hireById[(int) ($attendance['staff_id'] ?? 0)] ?? ($hireByKey[$proj . '|' . $name] ?? ''),
                     'st' => $warningsOnly ? [] : $this->attendanceRowStats($attendance, $symbols, $missEnabled, $missFirst3, $missAfter3, $lateEnabled, $latePer)];
             }
         }
@@ -258,13 +285,14 @@ class PayrollController extends ApiController
         $nameCounts = [];
         foreach ($entries as $e) { $nameCounts[$e['name']] = ($nameCounts[$e['name']] ?? 0) + 1; }
         $editor = $this->attendanceEditorContext();
-        $rows = []; $stats = []; $depts = []; $rowProjects = []; $rowNames = []; $rowBlocks = [];
+        $rows = []; $stats = []; $depts = []; $hireDates = []; $rowProjects = []; $rowNames = []; $rowBlocks = [];
         $blockCache = [];
         foreach ($entries as $e) {
             $key = $nameCounts[$e['name']] > 1 ? $e['name'] . '（' . $e['project'] . '）' : $e['name'];
             $rows[$key] = $e['att'];
             $stats[$key] = $e['st'];
             $depts[$key] = $e['dept'] ?? '';
+            $hireDates[$key] = $e['hire'] ?? '';
             $rowProjects[$key] = $e['project'];
             $rowNames[$key] = $e['name'];
             if (!isset($blockCache[$e['project']])) {
@@ -276,7 +304,7 @@ class PayrollController extends ApiController
         $firstReason = '';
         foreach ($rowBlocks as $r) { if ($r !== '') { $firstReason = $r; break; } }
         return response()->json(['ok' => true, 'ym' => $ym, 'project' => $project,
-            'rows' => $rows, 'order' => array_keys($rows), 'depts' => $depts, 'stats' => $stats, 'locked' => false,
+            'rows' => $rows, 'order' => array_keys($rows), 'depts' => $depts, 'hire_dates' => $hireDates, 'stats' => $stats, 'locked' => false,
             'symbols' => $editor['symbols'], 'deduction_rules' => $editor['deduction_rules'], 'custom_fields' => $editor['custom_fields'],
             'row_projects' => $rowProjects, 'row_names' => $rowNames, 'row_edit_blocks' => $rowBlocks,
             'can_edit' => count($rows) > 0 && $firstReason === '', 'edit_block_reason' => $firstReason,
