@@ -40,6 +40,15 @@ export function attBlockedAction({ isVirtual, hasData, action }) {
   return ''
 }
 
+/**
+ * 当月所有已上传考勤的项目是否都已锁定：
+ * 用于超管「一键锁定/解锁全部项目」按钮文案切换；无任何已上传项目时为 false（按锁定处理）。
+ */
+export function allProjectsLocked(projects) {
+  const list = Array.isArray(projects) ? projects.filter((p) => p && p.has_data) : []
+  return list.length > 0 && list.every((p) => !!p.locked)
+}
+
 /** 从 /api/attendance/status 的 projects 数组中取单项目状态；未命中按无数据处理 */
 export function pickProjectStatus(list, project) {
   const found = Array.isArray(list) ? list.find((p) => p.project === project) : null

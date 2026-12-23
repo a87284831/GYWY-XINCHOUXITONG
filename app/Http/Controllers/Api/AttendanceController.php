@@ -532,6 +532,61 @@ class AttendanceController extends ApiController
     }
 
     /**
+     * POST /api/attendance/lock_all
+     * body: { ym, locked: true|false }
+     * 仅超级管理员：一键锁定/解锁当月所有项目考勤块。
+     * 解锁时跳过工资已归档的项目（与单项目解锁口径一致）。
+     */
+    public function lockAll(Request $request): JsonResponse
+    {
+        $account = $this->requireAccount($request);
+        if ($account instanceof JsonResponse) return $account;
+        if (($account->role ?? '') !== 'admin') {
+            return response()->json(['ok' => false, 'error' => '仅超级管理员可操作'], 403);
+        }
+        $ym = $request->string('ym')->toString();
+        if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $ym)) {
+            return response()->json(['ok' => false, 'error' => '月份格式错误'], 400);
+        }
+        $locked = (bool) $request->input('locked', true);
+        $rows = DB::table('payroll_attendance')->where('year_month', $ym)->orderBy('project_name')->get();
+        if ($rows->isEmpty()) {
+            return response()->json(['ok' => false, 'error' => '本月尚无任何项目上传考勤，无法操作'], 400);
+        }
+        $changed = 0;
+        $archived = [];
+        foreach ($rows as $row) {
+            if ((bool) $row->locked === $locked) continue; // 已是目标状态，跳过
+            $project = (string) $row->project_name;
+            if (!$locked && $this->isArchived($ym, $project)) {
+                $archived[] = $project;
+                continue;
+            }
+            DB::table('payroll_attendance')->where('id', $row->id)->update([
+                'locked' => $locked,
+                'locked_at' => $locked ? now() : null,
+                'locked_by' => $locked ? ($account->name ?? $account->username ?? 'admin') : null,
+                'updated_at' => now(),
+            ]);
+            $changed++;
+        }
+        $total = $rows->count();
+        $this->logOp(
+            $request,
+            $locked ? '考勤批量锁定' : '考勤批量解锁',
+            "{$ym} 全部项目考勤" . ($locked ? '锁定' : '解锁') . "：变更 {$changed}/{$total} 个项目"
+                . ($archived ? '，已归档跳过：' . implode('、', $archived) : '')
+        );
+        return response()->json([
+            'ok' => true,
+            'locked' => $locked,
+            'total' => $total,
+            'changed' => $changed,
+            'archived_skipped' => $archived,
+        ]);
+    }
+
+    /**
      * GET /api/attendance/export?ym=2026-09&project=XX&staff_type=XX
      * 导出已锁定考勤为 Excel。人员类型取 payroll_staff.person_type（钉钉花名册「岗位职级」同步）。
      */

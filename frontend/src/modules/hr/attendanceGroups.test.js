@@ -8,6 +8,7 @@ import {
   pickProjectStatus,
   normalizeAttendanceStatus,
   pickAttendanceStatus,
+  allProjectsLocked,
 } from './attendanceGroups'
 
 describe('考勤虚拟选项', () => {
@@ -99,5 +100,26 @@ describe('虚拟汇总组考勤状态（管理人员/案场人员可查看）', 
     expect(pickAttendanceStatus(status, '甲项目')).toMatchObject({ has_data: true, locked: true })
     expect(pickAttendanceStatus(null, '__managers__')).toEqual({ has_data: true, locked: false })
     expect(pickAttendanceStatus(null, '甲项目', true)).toEqual({ has_data: true, locked: true })
+  })
+})
+
+describe('超管一键锁定/解锁全部项目按钮状态', () => {
+  it('所有已上传项目都已锁定时返回 true（按钮切为解锁）', () => {
+    expect(allProjectsLocked([
+      { project: '甲', has_data: true, locked: true },
+      { project: '乙', has_data: true, locked: true },
+      { project: '丙', has_data: false, locked: false },
+    ])).toBe(true)
+  })
+  it('有任一已上传项目未锁定则返回 false（按钮为锁定）', () => {
+    expect(allProjectsLocked([
+      { project: '甲', has_data: true, locked: true },
+      { project: '乙', has_data: true, locked: false },
+    ])).toBe(false)
+  })
+  it('没有任何已上传项目或状态未加载时返回 false', () => {
+    expect(allProjectsLocked([{ project: '甲', has_data: false, locked: false }])).toBe(false)
+    expect(allProjectsLocked([])).toBe(false)
+    expect(allProjectsLocked(null)).toBe(false)
   })
 })

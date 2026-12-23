@@ -89,6 +89,7 @@ Route::get('/attendance/status', [AttendanceController::class, 'status']);
 Route::post('/attendance/upload', [AttendanceController::class, 'upload']);
 Route::post('/attendance/delete', [AttendanceController::class, 'delete']);
 Route::post('/attendance/lock', [AttendanceController::class, 'lock']);
+Route::post('/attendance/lock_all', [AttendanceController::class, 'lockAll']);
 Route::get('/attendance/export', [AttendanceController::class, 'export']);
 Route::get('/attendance/attachments', [AttendanceAttachmentController::class, 'index']);
 Route::post('/attendance/attachments', [AttendanceAttachmentController::class, 'store']);

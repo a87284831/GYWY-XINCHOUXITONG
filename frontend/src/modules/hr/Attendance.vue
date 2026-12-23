@@ -20,6 +20,7 @@
         <button class="btn primary" @click="fileEl && fileEl.click()">② 上传考勤表</button>
         <button class="btn" :disabled="!!blockReason('view')" :title="blockReason('view') || '查看本项目本月已上传的考勤'" @click="attView">查看已上传数据</button>
         <button class="btn" :disabled="!!blockReason('lock')" :title="blockReason('lock') || (attLocked ? '解除最终版本锁定' : '锁定为本月最终考勤，锁定后不能重传或删除')" @click="attLock">{{ attLocked ? '🔓 解锁考勤' : '🔒 锁定考勤' }}</button>
+        <button v-if="isAdmin" class="btn" :disabled="!hasAnyAtt" :title="allLocked ? '一键解锁本月所有项目的考勤（工资已归档的项目跳过）' : '一键锁定本月所有已上传考勤的项目为最终版本'" @click="attLockAll">{{ allLocked ? '🔓 一键解锁全部项目' : '🔒 一键锁定全部项目' }}</button>
         <button class="btn success" :disabled="!!blockReason('export')" :title="blockReason('export') || '导出本项目本月考勤 Excel'" @click="attExport">导出考勤</button>
         <button class="btn danger sm" :disabled="!!blockReason('delete') || (!isVirtual && !curStatus.has_data)" :title="deleteBtnTitle" @click="attDelete">{{ deleteBtnText }}</button>
       </div>
@@ -30,7 +31,7 @@
           <button v-if="attNotice.actions?.cancel" class="btn" data-act="cancel-upload">取消</button>
         </template>
       </ResultNotice>
-      <div v-if="isVirtual" class="hint">跨项目汇总表：列出全公司{{ projLabel }}（与当月工资核算同口径，管理人员不含物业总部），<b>下载时自动带出各项目已上传的考勤</b>，可直接查看或修改后回传（回传按人合并，只更新该类人员，块内其他人员数据保留）；查看 / 导出 / 删除 在当月已有该类人员考勤数据时可直接操作（无数据月份置灰），删除将把各项目考勤块中该类人员的行剔除（其他人员数据保留，某项目块删空则整块删除）；锁定 请选择具体项目。</div>
+      <div v-if="isVirtual" class="hint">跨项目汇总表：列出全公司{{ projLabel }}（与当月工资核算同口径，管理人员不含物业总部），<b>下载时自动带出各项目已上传的考勤</b>，可直接查看或修改后回传（回传按人合并，只更新该类人员，块内其他人员数据保留）；查看 / 导出 / 删除 在当月已有该类人员考勤数据时可直接操作（无数据月份置灰），删除将把各项目考勤块中该类人员的行剔除（其他人员数据保留，某项目块删空则整块删除）；锁定 请选择具体项目（超级管理员可用「一键锁定全部项目」）。</div>
       <div v-else class="hint">流程：先下载模板→项目人力按符号填写→上传。上传校验：姓名必须在本项目人员档案中；符号必须在符号库内（超管可在"考勤符号库设置"维护）；同月重复上传为<b>整表覆盖</b>——新表完全替换旧数据，旧表有而新表没有的人员会被移除；也可先用"删除本项目本月考勤"整块清空后再传。</div>
     </div>
     <div class="card">
@@ -99,7 +100,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 import { moneyOrDash, fmtEmpty } from '@/utils/format'
 import { toast } from '@/utils/toast'
-import { VIRTUAL_ATT_GROUPS, isVirtualAttGroup, attProjectLabel, attBlockedAction, normalizeAttendanceStatus, pickAttendanceStatus } from './attendanceGroups'
+import { VIRTUAL_ATT_GROUPS, isVirtualAttGroup, attProjectLabel, attBlockedAction, normalizeAttendanceStatus, pickAttendanceStatus, allProjectsLocked } from './attendanceGroups'
 import { buildAttendanceErrorNotice, buildAttendancePreviewNotice, buildAttendanceBusyNotice } from './attendanceNotice'
 import ResultNotice from './ResultNotice.vue'
 import AttendanceAttachments from './AttendanceAttachments.vue'
@@ -110,6 +111,7 @@ const auth = useAuthStore()
 const ui = useUiStore()
 
 const isProj = computed(() => auth.user && auth.user.role === 'project')
+const isAdmin = computed(() => auth.user && auth.user.role === 'admin')
 const curProj = computed(() => (isProj.value ? auth.user.project : attProj.value))
 const isVirtual = computed(() => isVirtualAttGroup(curProj.value))
 const projLabel = computed(() => attProjectLabel(curProj.value))
@@ -149,6 +151,9 @@ const names = computed(() => {
   return out
 })
 const curStatus = computed(() => pickAttendanceStatus(statusList.value, curProj.value, attLocked.value))
+// 超管一键锁定/解锁全部项目：本月有已上传考勤的项目才可用；全部已锁定时按钮切为解锁
+const hasAnyAtt = computed(() => ((statusList.value && statusList.value.projects) || []).some((p) => p.has_data))
+const allLocked = computed(() => allProjectsLocked((statusList.value && statusList.value.projects) || []))
 const blockReason = computed(() => (action) => attBlockedAction({ isVirtual: isVirtual.value, hasData: !!curStatus.value.has_data, action }))
 // 删除按钮三视角文案：项目账号/管理员删具体项目 = 清空该块；管理员虚拟组 = 全公司剔除该类人员行
 const deleteBtnText = computed(() => (isVirtual.value ? `删除全公司本月${projLabel.value}考勤` : `删除本项目本月考勤`))
@@ -289,6 +294,22 @@ async function attLock() {
   try {
     await api('/api/attendance/lock', { body: { ym: ui.month, project: curProj.value, locked: willLock } })
     toast(willLock ? '已锁定为最终版本' : '已解锁')
+    await refreshStatus()
+    attView()
+    attReload.value++
+  } catch (e) { alert(e.message) }
+}
+
+async function attLockAll() {
+  const willLock = !allLocked.value
+  const msg = willLock
+    ? `确认将 ${ui.month} 所有已上传考勤的项目一键锁定为最终版本？\n锁定后不能重传或删除。`
+    : `确认一键解锁 ${ui.month} 所有项目的考勤？\n工资已归档的项目会自动跳过。`
+  if (!confirm(msg)) return
+  try {
+    const r = await api('/api/attendance/lock_all', { body: { ym: ui.month, locked: willLock } })
+    const skipped = (r.archived_skipped || []).length ? `（已归档跳过：${r.archived_skipped.join('、')}）` : ''
+    toast(`${willLock ? '已锁定' : '已解锁'} ${r.changed || 0} 个项目${skipped}`)
     await refreshStatus()
     attView()
     attReload.value++
