@@ -24,25 +24,37 @@ class SystemController extends ApiController
         if ($account instanceof JsonResponse) return $account;
         $items = $this->config('symbols.json', $request)->getData(true)['items'] ?? [];
         $required = []; $attend = [];
+        // 按次符号（缺卡/迟到/早退）可重复填写：出勤/应出勤只计 1 天，分类次数按出现总次数
+        $presence = function (string $sym, bool $rep): string {
+            return $rep
+                ? 'SUMPRODUCT(--ISNUMBER(FIND("' . $sym . '",{rng})))'
+                : 'COUNTIF({rng},"' . $sym . '")';
+        };
+        $occurrences = function (string $sym, bool $rep): string {
+            return $rep
+                ? 'SUMPRODUCT(LEN({rng})-LEN(SUBSTITUTE({rng},"' . $sym . '","")))'
+                : 'COUNTIF({rng},"' . $sym . '")';
+        };
         foreach ($items as $item) {
-            $symbol = $item['symbol'] ?? '';
+            $symbol = (string) ($item['symbol'] ?? '');
             if ($symbol === '') continue;
-            if (!empty($item['in_required'])) $required[] = 'COUNTIF({rng},"' . $symbol . '")';
-            if (!empty($item['in_actual'])) $attend[] = ((float) ($item['value'] ?? 1) === 1.0 ? '' : (float) ($item['value'] ?? 1) . '*') . 'COUNTIF({rng},"' . $symbol . '")';
+            $rep = \App\Services\PayrollCalculator::isRepeatableSymbol($item);
+            if (!empty($item['in_required'])) $required[] = $presence($symbol, $rep);
+            if (!empty($item['in_actual'])) $attend[] = ((float) ($item['value'] ?? 1) === 1.0 ? '' : (float) ($item['value'] ?? 1) . '*') . $presence($symbol, $rep);
         }
         $CAT_MAP = ['事假'=>'personal','病假'=>'sick','产假'=>'maternity','年假调休'=>'paid','缺卡'=>'miss','旷工'=>'absent','迟到'=>'late','早退'=>'early'];
         $byCat = [];
         foreach ($items as $item) {
-            $sym = $item['symbol'] ?? '';
+            $sym = (string) ($item['symbol'] ?? '');
             if ($sym === '') continue;
             $cat = (string)($item['category'] ?? '');
-            if ($cat !== '') $byCat[$cat][] = $sym;
+            if ($cat !== '') $byCat[$cat][] = ['sym' => $sym, 'rep' => \App\Services\PayrollCalculator::isRepeatableSymbol($item)];
         }
         $categories = [];
         foreach ($CAT_MAP as $cnCat => $enKey) {
             if (empty($byCat[$cnCat])) { $categories[$enKey] = '0'; continue; }
             $f = [];
-            foreach ($byCat[$cnCat] as $s) { $f[] = 'COUNTIF({rng},"' . $s . '")'; }
+            foreach ($byCat[$cnCat] as $it) { $f[] = $occurrences($it['sym'], $it['rep']); }
             $categories[$enKey] = implode('+', $f);
         }
         return response()->json(['ok' => true, 'formulas' => ['required' => '=' . implode('+', $required), 'attend' => '=' . implode('+', $attend), 'categories' => $categories]]);

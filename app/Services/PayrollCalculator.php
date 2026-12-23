@@ -739,7 +739,7 @@ class PayrollCalculator
         foreach ($days as $idx => $symbol) {
             $symbol = trim((string) $symbol);
             if ($symbol === '') continue;
-            if (!self::symbolLookup($symbol, $symbols)) $out[$idx + 1] = $symbol;
+            if (!self::daySymbol($symbol, $symbols)) $out[$idx + 1] = $symbol;
         }
         return $out;
     }
@@ -786,6 +786,10 @@ class PayrollCalculator
             ->distinct()->pluck('year_month')->flip()->all();
         $hasAny = DB::table('payroll_results')->distinct()->pluck('year_month')->flip()->all();
 
+        $newMap = [];
+        foreach ($newItems as $it) {
+            if (is_array($it) && isset($it['symbol'])) $newMap[trim((string) $it['symbol'])] = $it;
+        }
         $months = [];
         $names = [];
         $blocks = DB::table('payroll_attendance')->orderBy('year_month')->get(['year_month', 'rows']);
@@ -796,9 +800,20 @@ class PayrollCalculator
             $rows = json_decode((string) $block->rows, true) ?: [];
             foreach ($rows as $name => $att) {
                 if (!is_array($att)) continue;
-                foreach (($att['days'] ?? []) as $symbol) {
-                    $symbol = trim((string) $symbol);
-                    if ($symbol === '' || !isset($changed[$symbol])) continue;
+                foreach (($att['days'] ?? []) as $cell) {
+                    $cell = trim((string) $cell);
+                    if ($cell === '') continue;
+                    $hit = isset($changed[$cell]);
+                    if (!$hit) {
+                        // 按次符号重复填写（如「□□」）按解析出的符号项判断是否属于被改属性的符号
+                        $parsed = self::daySymbol($cell, $newMap);
+                        if ($parsed) {
+                            foreach ($changed as $sym => $_) {
+                                if (($newMap[$sym] ?? null) === $parsed[0]) { $hit = true; break; }
+                            }
+                        }
+                    }
+                    if (!$hit) continue;
                     $months[$ym] = ($months[$ym] ?? 0) + 1;
                     $names[$ym . '|' . $name] = true;
                     break;
@@ -909,7 +924,8 @@ class PayrollCalculator
         }
         foreach (($att['days'] ?? []) as $dayIndex => $symbol) {
             $day = $dayIndex + 1;
-            $item = self::symbolLookup((string)$symbol, $symbols);
+            $parsed = self::daySymbol((string)$symbol, $symbols);
+            $item = $parsed ? $parsed[0] : null;
             foreach ($segments as $i => $seg) {
                 if ($day >= $seg['from'] && $day <= $seg['to']) {
                     if (!empty($item['in_actual'])) $segmentAttend[$i] += (float)($item['value'] ?? 1);
@@ -1534,6 +1550,61 @@ class PayrollCalculator
     }
 
     /**
+     * 是否按次统计符号（归类统计为 缺卡/迟到/早退）：
+     * 这类符号允许在同一天格子里重复填写，如「□□」= 当天缺卡 2 次、「迟迟」= 迟到 2 次。
+     */
+    public static function isRepeatableSymbol(array $meta): bool
+    {
+        $cat = self::CATEGORIES[$meta['category'] ?? ''] ?? null;
+        return in_array($cat, ['miss', 'late', 'early'], true);
+    }
+
+    /**
+     * 解析单日格子（考勤解析/统计/核算/报表/导出共用，禁止各处各写一套）：
+     *  - 单个符号（含勾号别名容错）→ [符号项, 1]
+     *  - 按次符号重复填写（如「□□」）→ [符号项, 重复次数]；仅允许同一符号重复，混合写法视为无效
+     *  - 空/无法识别 → null
+     *
+     * @return array{0: array, 1: int}|null
+     */
+    public static function daySymbol(string $cell, array $symbols): ?array
+    {
+        $cell = trim($cell);
+        if ($cell === '') return null;
+        $item = self::symbolLookup($cell, $symbols);
+        if ($item !== null) return [$item, 1];
+        $chars = preg_split('//u', $cell, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        if (count($chars) < 2) return null;
+        $first = self::symbolLookup($chars[0], $symbols);
+        if ($first === null || !self::isRepeatableSymbol($first)) return null;
+        foreach ($chars as $ch) {
+            if ($ch !== $chars[0]) return null;
+        }
+        return [$first, count($chars)];
+    }
+
+    /** 模板/导出表头说明：按次符号可重复填写的提示文字（无按次符号返回空串） */
+    public static function repeatSymbolNote(array $symbols): string
+    {
+        $items = [];
+        $example = '';
+        $missExample = '';
+        foreach ($symbols as $sym => $meta) {
+            if (!self::isRepeatableSymbol($meta)) continue;
+            $sym = trim((string) $sym);
+            if ($sym === '') continue;
+            $name = trim((string) ($meta['name'] ?? $meta['label'] ?? ''));
+            if ($name !== '') $items[] = "{$name}「{$sym}」";
+            if ($example === '') $example = $sym;
+            if (($meta['category'] ?? '') === '缺卡' && $missExample === '') $missExample = $sym;
+        }
+        if (!$items) return '';
+        $example = $missExample !== '' ? $missExample : $example;
+        return '按次符号可重复填写：' . implode('、', $items)
+            . "（如「{$example}{$example}」表示当天 2 次，按实际次数累计）";
+    }
+
+    /**
      * 符号库保存前的兼容性检查（9/27 符号错位事故防复发）：
      * 扫描历史考勤 rows.days 里实际出现过的符号字面，返回新符号集无法识别的冲突描述。
      * 核算端对识别不了的符号是静默跳过（attendanceStats L1000），一旦失配 → 出勤少算 → 工资错误，
@@ -1564,7 +1635,7 @@ class PayrollCalculator
                     $s = trim((string) $s);
                     if ($s === '' || isset($seenInRecord[$s])) continue;
                     $seenInRecord[$s] = true;
-                    if (!self::symbolLookup($s, $map)) {
+                    if (!self::daySymbol($s, $map)) {
                         $conflicts[$s][$ym] = ($conflicts[$s][$ym] ?? 0) + 1;
                     }
                 }
@@ -1606,7 +1677,7 @@ class PayrollCalculator
                     $s = trim((string) $s);
                     if ($s === '' || isset($seenInRecord[$s])) continue;
                     $seenInRecord[$s] = true;
-                    if (!self::symbolLookup($s, $map)) {
+                    if (!self::daySymbol($s, $map)) {
                         $use[$s][$ym] = ($use[$s][$ym] ?? 0) + 1;
                     }
                 }
@@ -1874,14 +1945,14 @@ class PayrollCalculator
         $stats = ['required'=>0,'attend'=>0,'personal'=>0,'sick'=>0,'maternity'=>0,'paid'=>0,
             'miss'=>0,'absent'=>0,'late'=>0,'early'=>0];
         foreach ($days as $symbol) {
-            $symbol = trim((string)$symbol);
-            if ($symbol === '') continue;
-            $item = self::symbolLookup($symbol, $symbols);
-            if (!$item) continue;
+            // 按次符号重复填写（如「□□」）：当天仍算 1 天出勤/应出勤，分类次数按重复次数累计
+            $parsed = self::daySymbol((string)$symbol, $symbols);
+            if (!$parsed) continue;
+            [$item, $count] = $parsed;
             if (!empty($item['in_required'])) $stats['required'] += 1;
             if (!empty($item['in_actual']))   $stats['attend'] += (float)($item['value'] ?? 1);
             $cat = self::CATEGORIES[$item['category'] ?? ''] ?? null;
-            if ($cat) $stats[$cat]++;
+            if ($cat) $stats[$cat] += $count;
         }
         return $stats;
     }
@@ -2024,7 +2095,8 @@ class PayrollCalculator
     {
         $total = 0; $perf = 0;
         foreach (($att['days'] ?? []) as $i => $symbol) {
-            $item = self::symbolLookup((string)$symbol, $symbols);
+            $parsed = self::daySymbol((string)$symbol, $symbols);
+            $item = $parsed ? $parsed[0] : null;
             if (!$item || empty($item['in_required'])) continue;
             $total++;
             $day = $i + 1;

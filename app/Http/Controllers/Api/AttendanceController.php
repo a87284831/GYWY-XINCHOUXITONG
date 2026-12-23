@@ -742,9 +742,10 @@ class AttendanceController extends ApiController
             for ($day = 1; $day <= 31; $day++) {
                 $value = $days[$day] ?? null;
                 $symbol = $value ? trim((string) $this->cellValue($sheet, $value, $row)) : '';
-                if ($symbol !== '' && !\App\Services\PayrollCalculator::symbolLookup($symbol, $symbols)) {
+                // 按次符号（缺卡/迟到/早退）允许当天重复填写，如「□□」= 缺卡 2 次；其他符号仍须单符号
+                if ($symbol !== '' && !\App\Services\PayrollCalculator::daySymbol($symbol, $symbols)) {
                     $errors[] = $this->noticeItem('invalid_symbol', "第{$row}行第{$day}日符号无效：{$symbol}",
-                        "第{$day}日符号「{$symbol}」不在符号库中", ['row' => $row, 'day' => $day, 'name' => $name]);
+                        "第{$day}日符号「{$symbol}」不在符号库中（按次符号可重复填写，如「□□」；其他符号只能填一个）", ['row' => $row, 'day' => $day, 'name' => $name]);
                 }
                 $daysData[] = $symbol;
             }

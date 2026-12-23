@@ -197,6 +197,9 @@
           <div v-if="symFormulas" class="hint" style="margin:10px 0 0">
             <div v-for="(v, k) in symFormulas" :key="k"><b>{{ SYM_FORMULA_CN[k] || k }}</b> = {{ v === '0' ? '0' : '=' + v }}</div>
           </div>
+          <div class="hint" style="margin-top:8px">
+            按次统计符号（归类统计为「缺卡」「迟到」「早退」的符号）支持在考勤表同一天格子里重复填写，如「□□」表示当天缺卡 2 次、「迟迟」表示迟到 2 次；模板公式、预览、工资核算、报表与导出均按实际次数累计，当天仍只算 1 天出勤。
+          </div>
           <div style="margin-top:12px;text-align:right">
             <button class="btn primary" @click="symSave()"><Icon name="dot" /> 保存符号库</button>
           </div>

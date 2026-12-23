@@ -218,9 +218,9 @@ class PayrollController extends ApiController
         // 应出勤按 value 加权（让"半"符号算 0.5 天，与人力手填口径对齐；required 仍按 in_required 计 1 天，核算逻辑不变）
         $st['required_value'] = 0.0;
         foreach (($attendance['days'] ?? []) as $d) {
-            $d = trim((string)$d); if ($d === '') continue;
-            $item = \App\Services\PayrollCalculator::symbolLookup($d, $symbols);
-            if ($item && !empty($item['in_required'])) $st['required_value'] += (float)($item['value'] ?? 1);
+            // 按次符号重复填写（如「□□」）当天仍只算 1 天，不按字符数重复计天
+            $parsed = \App\Services\PayrollCalculator::daySymbol((string)$d, $symbols);
+            if ($parsed && !empty($parsed[0]['in_required'])) $st['required_value'] += (float)($parsed[0]['value'] ?? 1);
         }
         // 上传后即可见的扣款预览：严格按系统设置金额计算（关闭则 0）
         $st['miss_deduct'] = $missEnabled

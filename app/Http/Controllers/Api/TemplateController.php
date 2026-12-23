@@ -339,14 +339,17 @@ class TemplateController extends ApiController
             }
         }
         $legendText = implode('  ', $legendParts);
+        // 按次符号（缺卡/迟到/早退）可重复填写的说明（如「□□」= 当天 2 次）
+        $repeatNote = \App\Services\PayrollCalculator::repeatSymbolNote($symItems);
+        if ($repeatNote !== '') $legendText .= '　｜　' . $repeatNote;
         $legendRow = 2;
         $sheet->mergeCells("A{$legendRow}:{$lastLetter}{$legendRow}");
         $sheet->setCellValue("A{$legendRow}", $legendText);
         $sheet->getStyle("A{$legendRow}")->getFont()->setName('微软雅黑')->setSize(10)->getColor()->setRGB('334155');
-        $sheet->getStyle("A{$legendRow}")->getAlignment()->setHorizontal('center')->setVertical('center');
+        $sheet->getStyle("A{$legendRow}")->getAlignment()->setHorizontal('center')->setVertical('center')->setWrapText(true);
         $sheet->getStyle("A{$legendRow}:{$lastLetter}{$legendRow}")->getFill()
             ->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('F8FAFC');
-        $sheet->getRowDimension($legendRow)->setRowHeight(22);
+        $sheet->getRowDimension($legendRow)->setRowHeight($repeatNote !== '' ? 30 : 22);
 
         // ===== 第3行：五个分区标题 =====
         $d1 = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($dateStart);
@@ -520,20 +523,34 @@ class TemplateController extends ApiController
         $dEndLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($dateEnd);   // 日期末列
         $reqLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($statStart);
         $actLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($statStart + 1);
-        // 从符号库动态生成 COUNTIF 公式
+        // 从符号库动态生成统计公式：
+        //  - 普通符号：COUNTIF 精确匹配
+        //  - 按次符号（缺卡/迟到/早退）允许重复填写（如「□□」）：出勤/应出勤按"格子是否含该符号"只计 1 天，
+        //    分类次数用 SUMPRODUCT 统计该符号在整行中出现的总次数（「□□」计 2 次）
         $symItems = \App\Services\PayrollCalculator::symbols();
         $byCat = []; $actualParts = [];
+        $presence = function (string $sym, bool $rep): string {
+            return $rep
+                ? 'SUMPRODUCT(--ISNUMBER(FIND("' . $sym . '",{rng})))'
+                : 'COUNTIF({rng},"' . $sym . '")';
+        };
+        $occurrences = function (string $sym, bool $rep): string {
+            return $rep
+                ? 'SUMPRODUCT(LEN({rng})-LEN(SUBSTITUTE({rng},"' . $sym . '","")))'
+                : 'COUNTIF({rng},"' . $sym . '")';
+        };
         foreach ($symItems as $sym => $meta) {
             $cat = (string)($meta['category'] ?? '');
             $w = (float)($meta['value'] ?? 1);
-            if ($cat !== '') $byCat[$cat][] = $sym;
+            $rep = \App\Services\PayrollCalculator::isRepeatableSymbol($meta);
+            if ($cat !== '') $byCat[$cat][] = ['sym' => (string)$sym, 'rep' => $rep];
             if (!empty($meta['in_actual'])) {
-                $actualParts[] = ($w == 1.0 ? '' : $w . '*') . 'COUNTIF({rng},"' . $sym . '")';
+                $actualParts[] = ($w == 1.0 ? '' : $w . '*') . $presence((string)$sym, $rep);
             }
         }
-        $catF = function(string $cat) use ($byCat) {
+        $catF = function(string $cat) use ($byCat, $occurrences) {
             if (empty($byCat[$cat])) return '0';
-            return implode('+', array_map(fn($s) => 'COUNTIF({rng},"' . $s . '")', $byCat[$cat]));
+            return implode('+', array_map(fn($it) => $occurrences($it['sym'], $it['rep']), $byCat[$cat]));
         };
         $actF = $actualParts ? implode('+', $actualParts) : '0';
         $formulaRows = max($staff->count(), 1);
@@ -635,9 +652,11 @@ class TemplateController extends ApiController
             $validation->setFormula1('"' . implode(',', array_slice($symbols, 0, 100)) . '"');
             $validation->setAllowBlank(true);
             $validation->setShowDropDown(true);
-            $validation->setErrorStyle(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::STYLE_STOP);
-            $validation->setErrorTitle('考勤符号无效');
-            $validation->setError('只能填写考勤符号：' . implode('、', $symbols) . '（可点击单元格右侧箭头选择）');
+            // 用 warning 而非 stop：允许手输重复按次符号（如「□□」），误输仍会提示
+            $validation->setErrorStyle(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::STYLE_WARNING);
+            $validation->setErrorTitle('考勤符号提示');
+            $validation->setError('只能填写考勤符号：' . implode('、', $symbols)
+                . '（可点击单元格右侧箭头选择）；按次符号（缺卡/迟到/早退）可重复填写，如「□□」表示当天 2 次');
         }
 
         // ===== 列宽（岗位宽一点，员工状态窄一点，与所有表格统一）=====

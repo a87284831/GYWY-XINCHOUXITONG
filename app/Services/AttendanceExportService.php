@@ -155,14 +155,18 @@ class AttendanceExportService
                 if ($sym !== '' && $name !== '') $legendParts[] = "\"{$sym}\"{$name}";
             }
         }
+        $legendText = implode('  ', $legendParts);
+        // 与上传模板同口径：按次符号（缺卡/迟到/早退）可重复填写说明
+        $repeatNote = PayrollCalculator::repeatSymbolNote($symItems);
+        if ($repeatNote !== '') $legendText .= '　｜　' . $repeatNote;
         $legendRow = 2;
         $sheet->mergeCells("A{$legendRow}:{$lastLetter}{$legendRow}");
-        $sheet->setCellValue("A{$legendRow}", implode('  ', $legendParts));
+        $sheet->setCellValue("A{$legendRow}", $legendText);
         $sheet->getStyle("A{$legendRow}")->getFont()->setSize(10)->getColor()->setRGB('334155');
-        $sheet->getStyle("A{$legendRow}")->getAlignment()->setHorizontal('center')->setVertical('center');
+        $sheet->getStyle("A{$legendRow}")->getAlignment()->setHorizontal('center')->setVertical('center')->setWrapText(true);
         $sheet->getStyle("A{$legendRow}:{$lastLetter}{$legendRow}")->getFill()
             ->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('F8FAFC');
-        $sheet->getRowDimension($legendRow)->setRowHeight(22);
+        $sheet->getRowDimension($legendRow)->setRowHeight($repeatNote !== '' ? 30 : 22);
 
         // 第3行：表头（奖罚区按分组配色，与上传模板一致）
         $sheet->fromArray($headers, null, 'A3');

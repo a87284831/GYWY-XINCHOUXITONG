@@ -602,14 +602,15 @@ class ReportController extends ApiController
                 $proj['required'] += $required; $proj['actual'] += $actual;
                 $person = ['name' => $name, 'project' => $project, 'required' => $required, 'actual' => $actual, 'anomalies' => []];
                 foreach ($days as $sym) {
-                    $sym = trim((string) $sym);
-                    if ($sym === '') continue;
-                    $item = \App\Services\PayrollCalculator::symbolLookup($sym, $symbols);
+                    // 按次符号重复填写（如「□□」）按重复次数计入异常
+                    $parsed = \App\Services\PayrollCalculator::daySymbol((string) $sym, $symbols);
+                    if (!$parsed) continue;
+                    [$item, $cnt] = $parsed;
                     // 用符号库中的标准符号做数组 key 查找，避免别名不匹配
-                    $stdSym = $item ? (string) ($item['symbol'] ?? $sym) : $sym;
+                    $stdSym = (string) ($item['symbol'] ?? trim((string) $sym));
                     if (isset($ANOMALY[$stdSym])) {
-                        $anomalyTotals[$ANOMALY[$stdSym]]++;
-                        $person['anomalies'][] = $ANOMALY[$stdSym];
+                        $anomalyTotals[$ANOMALY[$stdSym]] += $cnt;
+                        for ($k = 0; $k < $cnt; $k++) $person['anomalies'][] = $ANOMALY[$stdSym];
                     }
                 }
                 if ($person['required'] > 0) {
@@ -638,8 +639,11 @@ class ReportController extends ApiController
                     $type = $this->attendanceTypeOf($p, $project, $name, $mTypeById, $mTypeByKey);
                     if ($category !== 'all' && $this->categoryOfType($type) !== $category) continue;
                     foreach (($p['days'] ?? []) as $sym) {
-                        $sym = trim((string) $sym);
-                        if (isset($ANOMALY[$sym])) { $t[$ANOMALY[$sym]]++; $t['total']++; }
+                        $parsed = \App\Services\PayrollCalculator::daySymbol((string) $sym, $symbols);
+                        if (!$parsed) continue;
+                        [$item, $cnt] = $parsed;
+                        $std = (string) ($item['symbol'] ?? trim((string) $sym));
+                        if (isset($ANOMALY[$std])) { $t[$ANOMALY[$std]] += $cnt; $t['total'] += $cnt; }
                     }
                 }
             }
@@ -659,10 +663,15 @@ class ReportController extends ApiController
                 $type = $this->attendanceTypeOf($p, $project, $name, $typeById, $typeByKey);
                 if ($category !== 'all' && $this->categoryOfType($type) !== $category) continue;
                 foreach (($p['days'] ?? []) as $sym) {
-                    $sym = trim((string) $sym); if ($sym === '') continue;
-                    $item = \App\Services\PayrollCalculator::symbolLookup($sym, $symbols);
-                    $label = $item ? ((string) ($item['name'] ?? $sym)) : $sym;
-                    $symbolCount[$label] = ($symbolCount[$label] ?? 0) + 1;
+                    $parsed = \App\Services\PayrollCalculator::daySymbol((string) $sym, $symbols);
+                    if (!$parsed) {
+                        $sym = trim((string) $sym);
+                        if ($sym !== '') $symbolCount[$sym] = ($symbolCount[$sym] ?? 0) + 1;
+                        continue;
+                    }
+                    [$item, $cnt] = $parsed;
+                    $label = (string) ($item['name'] ?? $item['label'] ?? trim((string) $sym));
+                    $symbolCount[$label] = ($symbolCount[$label] ?? 0) + $cnt;
                 }
             }
         }

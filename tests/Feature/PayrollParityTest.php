@@ -264,4 +264,22 @@ class PayrollParityTest extends TestCase
         $this->checkRow($r, '缺卡扣款(30)', $r['miss_d'], 30.0);
         $this->checkRow($r, '应发(6000-120)', $r['gross'], 5880.0);
     }
+
+    /** 按次符号重复填写：当天「□□」= 缺卡 2 次（仍算 1 天出勤），「迟迟」= 迟到 2 次 */
+    public function test_scenario11_repeated_symbols_count_times(): void
+    {
+        $this->seedRules();
+        $this->seedStaff(11, '赵十三', 6000, 5000);
+        $d = $this->fullDays();
+        $d[1] = '缺缺'; // 1 日缺卡 2 次
+        $d[2] = '缺';  // 2 日缺卡 1 次 → 合计 3 次
+        $d[3] = '迟迟'; // 3 日迟到 2 次
+        $rows = $this->calc(['赵十三' => $this->makeAtt($d)]);
+        $r = $rows[11];
+        $this->checkRow($r, '应出勤仍 22 天', $r['req_att'], 22);
+        $this->checkRow($r, '实际出勤仍 22 天', $r['act_att'], 22);
+        $this->checkRow($r, '缺卡扣款(3×30=90)', $r['miss_d'], 90.0);
+        $this->checkRow($r, '迟到扣款(2×30=60)', $r['late_d'], 60.0);
+        $this->checkRow($r, '应发(6000-150)', $r['gross'], 5850.0);
+    }
 }
