@@ -384,6 +384,8 @@ class DingtalkCallbackController extends ApiController
         if (!empty($rosterUids)) {
             $rosterStaff = DB::table('payroll_staff')
                 ->whereIn('dingtalk_userid', $rosterUids)
+                ->where('deleted', false)
+                ->orderBy('id')
                 ->get(['id', 'dingtalk_userid']);
             $idMap = array_column($rosterStaff->all(), 'id', 'dingtalk_userid');
 
@@ -694,8 +696,11 @@ class DingtalkCallbackController extends ApiController
         $deptPath = $ctx['pathStr'];
         $now = now();
 
+        // 仅匹配未删除档案：历史软删重复行不得拦截同步更新（董悦/徐振祥案例）
         $existing = DB::table('payroll_staff')
             ->where('dingtalk_userid', $uid)
+            ->where('deleted', false)
+            ->orderBy('id')
             ->first(['id', 'person_type', 'fixed_monthly', 'base_salary', 'regular_date',
                      'name', 'project_name', 'position', 'org_id', 'dept_path', 'hire_date', 'status']);
 
@@ -798,7 +803,8 @@ class DingtalkCallbackController extends ApiController
         // 薪资列单独处理：钉钉侧可能返回布尔/文本等非数值（2026-10-04 线上 fixed_monthly='true' 事故），
         // 必须入口归一化——坏值跳过不写（保留本地原值），不能让 SQL 1366 炸掉整批同步。
         $dataUpdate = [];
-        $staffRow = DB::table('payroll_staff')->where('id', $dbId)->first(['fixed_monthly', 'base_salary', 'hire_date', 'regular_date', 'data', 'name']);
+        $staffRow = DB::table('payroll_staff')->where('id', $dbId)->first(['fixed_monthly', 'base_salary', 'hire_date', 'regular_date', 'data', 'name', 'status']);
+        $isResigned = (string) ($staffRow->status ?? '') === '离职';
         $oldFixed = (float)($staffRow->fixed_monthly ?? 0);
         $oldBase = (float)($staffRow->base_salary ?? 0);
         $salaryChanged = false;
@@ -809,7 +815,10 @@ class DingtalkCallbackController extends ApiController
             if ($raw === null || $raw === '') continue;
             $num = $this->normalizeRosterMoney($raw);
             if ($num === null) {
-                $skipped[] = ['field' => $dtField, 'raw' => $this->displayRosterRaw($raw)];
+                // 离职人员花名册薪资常残留 #N/A 等坏值：跳过且不告警，避免每次同步误报（石文涛案例）
+                if (!$isResigned) {
+                    $skipped[] = ['field' => $dtField, 'raw' => $this->displayRosterRaw($raw)];
+                }
                 continue;
             }
             $systemUpdate[$dbField] = $num;
