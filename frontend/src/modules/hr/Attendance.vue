@@ -75,7 +75,7 @@
                 <td class="num">{{ moneyOrDash(view.rows[n].meal_sub) }}</td><td class="num">{{ moneyOrDash(view.rows[n].night_sub) }}</td>
                 <td class="num">{{ moneyOrDash(view.rows[n].title_sub) }}</td>
                 <td class="num">{{ moneyOrDash(view.rows[n].punish) }}</td>
-                <td class="num">{{ moneyOrDash(view.rows[n].late_deduct) }}</td>
+                <td class="num">{{ moneyOrDash((view.stats[n] || {}).late_deduct ?? view.rows[n].late_deduct) }}</td>
                 <td class="num">{{ moneyOrDash((view.stats[n] || {}).miss_deduct ?? view.rows[n].miss_deduct) }}</td>
                 <td class="num">{{ moneyOrDash(view.rows[n].other_deduct) }}</td>
                 <td class="num">{{ moneyOrDash(view.rows[n].uniform_deduct) }}</td>

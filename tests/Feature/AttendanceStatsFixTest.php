@@ -42,6 +42,8 @@ class AttendanceStatsFixTest extends TestCase
                 ['symbol' => '休', 'name' => '休息日', 'value' => 0.0, 'category' => '公休', 'in_required' => false, 'in_actual' => false],
                 ['symbol' => '半', 'name' => '半天出勤', 'value' => 0.5, 'category' => '正常', 'in_required' => true, 'in_actual' => true],
                 ['symbol' => '缺', 'name' => '缺卡', 'value' => 1.0, 'category' => '缺卡', 'in_required' => true, 'in_actual' => true],
+                ['symbol' => '迟', 'name' => '迟到', 'value' => 1.0, 'category' => '迟到', 'in_required' => true, 'in_actual' => true],
+                ['symbol' => '早', 'name' => '早退', 'value' => 1.0, 'category' => '早退', 'in_required' => true, 'in_actual' => true],
             ]], JSON_UNESCAPED_UNICODE),
             'created_at' => now(), 'updated_at' => now(),
         ]);
@@ -50,6 +52,7 @@ class AttendanceStatsFixTest extends TestCase
             'payload' => json_encode(['rules' => [
                 'deduction_rules' => [
                     'miss_punch' => ['enabled' => true, 'first_3' => 30, 'after_3' => 50],
+                    'late_early' => ['enabled' => true, 'per_time' => 30],
                 ],
             ]], JSON_UNESCAPED_UNICODE),
             'created_at' => now(), 'updated_at' => now(),
@@ -110,6 +113,68 @@ class AttendanceStatsFixTest extends TestCase
         $stats = $resp->json('stats');
         $this->assertSame(0, $stats['无缺卡']['miss'] ?? -1);
         $this->assertEqualsWithDelta(0.0, $stats['无缺卡']['miss_deduct'] ?? -1, 0.01);
+    }
+
+    /** 迟到早退/缺卡预览扣款一律按系统设置金额计算，上传表手填的旧扣款列不参与 */
+    public function test_attview_deducts_follow_settings_not_uploaded_columns(): void
+    {
+        $days = array_fill(0, 31, '√');
+        $days[1] = '迟'; $days[2] = '迟'; $days[3] = '早'; $days[4] = '缺';
+        DB::table('payroll_attendance')->insert([
+            'record_key' => self::YM . '|' . self::PROJ,
+            'year_month' => self::YM, 'project_name' => self::PROJ,
+            'rows' => json_encode([
+                '设置优先' => array_merge($this->baseAtt(), [
+                    'name' => '设置优先', 'days' => $days,
+                    'late_deduct' => 999, 'miss_deduct' => 888,
+                ]),
+            ], JSON_UNESCAPED_UNICODE),
+            'locked' => true,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $resp = $this->getJson('/api/attendance?ym=' . self::YM . '&project=' . self::PROJ, ['X-Token' => $this->adminToken]);
+        $resp->assertOk();
+        $st = $resp->json('stats.设置优先');
+        $this->assertSame(2, $st['late'] ?? null);
+        $this->assertSame(1, $st['early'] ?? null);
+        $this->assertSame(1, $st['miss'] ?? null);
+        $this->assertEqualsWithDelta(90.0, $st['late_deduct'] ?? null, 0.01, '迟到早退按设置 30 元/次 × 3 次');
+        $this->assertEqualsWithDelta(30.0, $st['miss_deduct'] ?? null, 0.01, '缺卡按设置首 3 次 30 元，不叠加手填 888');
+    }
+
+    /** 设置里关闭扣款规则时，预览扣款为 0（手填列同样不生效） */
+    public function test_attview_deducts_zero_when_rules_disabled(): void
+    {
+        DB::table('legacy_json_snapshots')->where('file_name', 'calc_rules.json')->update([
+            'payload' => json_encode(['rules' => [
+                'deduction_rules' => [
+                    'miss_punch' => ['enabled' => false, 'first_3' => 30, 'after_3' => 50],
+                    'late_early' => ['enabled' => false, 'per_time' => 30],
+                ],
+            ]], JSON_UNESCAPED_UNICODE),
+            'updated_at' => now(),
+        ]);
+        $days = array_fill(0, 31, '√');
+        $days[1] = '迟'; $days[4] = '缺';
+        DB::table('payroll_attendance')->insert([
+            'record_key' => self::YM . '|' . self::PROJ,
+            'year_month' => self::YM, 'project_name' => self::PROJ,
+            'rows' => json_encode([
+                '关闭规则' => array_merge($this->baseAtt(), [
+                    'name' => '关闭规则', 'days' => $days,
+                    'late_deduct' => 999, 'miss_deduct' => 888,
+                ]),
+            ], JSON_UNESCAPED_UNICODE),
+            'locked' => true,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $resp = $this->getJson('/api/attendance?ym=' . self::YM . '&project=' . self::PROJ, ['X-Token' => $this->adminToken]);
+        $resp->assertOk();
+        $st = $resp->json('stats.关闭规则');
+        $this->assertEqualsWithDelta(0.0, $st['late_deduct'] ?? null, 0.01);
+        $this->assertEqualsWithDelta(0.0, $st['miss_deduct'] ?? null, 0.01);
     }
 
     /** 0 的语义：存值 0 就是 0，不能因为格子全是"√"又把出勤数回来 */

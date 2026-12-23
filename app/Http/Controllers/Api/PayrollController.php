@@ -48,8 +48,10 @@ class PayrollController extends ApiController
         $missEnabled = $rules->flag('deduction_rules.miss_punch.enabled', true);
         $missFirst3 = $rules->num('deduction_rules.miss_punch.first_3', 30);
         $missAfter3 = $rules->num('deduction_rules.miss_punch.after_3', 50);
+        $lateEnabled = $rules->flag('deduction_rules.late_early.enabled', true);
+        $latePer = $rules->num('deduction_rules.late_early.per_time', 10);
         foreach ($rows as $name => $attendance) {
-            $stats[$name] = $this->attendanceRowStats($attendance, $symbols, $missEnabled, $missFirst3, $missAfter3);
+            $stats[$name] = $this->attendanceRowStats($attendance, $symbols, $missEnabled, $missFirst3, $missAfter3, $lateEnabled, $latePer);
         }
         // 查看已上传考勤：按人员档案部门排序（同部门保持上传表格行序），并回传部门供页面显示
         $depts = $this->attendanceDeptMap($project, $rows);
@@ -153,6 +155,8 @@ class PayrollController extends ApiController
         $missEnabled = $rules->flag('deduction_rules.miss_punch.enabled', true);
         $missFirst3 = $rules->num('deduction_rules.miss_punch.first_3', 30);
         $missAfter3 = $rules->num('deduction_rules.miss_punch.after_3', 50);
+        $lateEnabled = $rules->flag('deduction_rules.late_early.enabled', true);
+        $latePer = $rules->num('deduction_rules.late_early.per_time', 10);
 
         $entries = [];
         foreach ($byProject as $proj => $namesInProj) {
@@ -165,7 +169,7 @@ class PayrollController extends ApiController
                 if (!isset($namesInProj[$name])) continue;
                 $entries[] = ['name' => $name, 'project' => $proj, 'att' => $attendance,
                     'dept' => $deptById[(int) ($attendance['staff_id'] ?? 0)] ?? ($deptByKey[$proj . '|' . $name] ?? ''),
-                    'st' => $warningsOnly ? [] : $this->attendanceRowStats($attendance, $symbols, $missEnabled, $missFirst3, $missAfter3)];
+                    'st' => $warningsOnly ? [] : $this->attendanceRowStats($attendance, $symbols, $missEnabled, $missFirst3, $missAfter3, $lateEnabled, $latePer)];
             }
         }
         // 顶部提示条：只返回未知符号告警（跨项目按各自项目名标注）
@@ -200,8 +204,11 @@ class PayrollController extends ApiController
             'meta' => ['uploaded_at' => '']]);
     }
 
-    /** 单行考勤统计（含缺卡阶梯扣款预览）：应出勤按符号 value 加权，手填 miss_deduct 优先 */
-    private function attendanceRowStats(array $attendance, array $symbols, bool $missEnabled, float $missFirst3, float $missAfter3): array
+    /**
+     * 单行考勤统计（含迟到早退/缺卡扣款预览）：应出勤按符号 value 加权。
+     * 扣款金额一律以系统设置（deduction_rules）为准，不再叠加/沿用上传表里的手填扣款列。
+     */
+    private function attendanceRowStats(array $attendance, array $symbols, bool $missEnabled, float $missFirst3, float $missAfter3, bool $lateEnabled = true, float $latePer = 10.0): array
     {
         // 统计列一律走存值锚定（缺列才数格子）：与核算、导出同一口径
         $st = \App\Services\PayrollCalculator::storedStats($attendance, $symbols);
@@ -215,11 +222,13 @@ class PayrollController extends ApiController
             $item = \App\Services\PayrollCalculator::symbolLookup($d, $symbols);
             if ($item && !empty($item['in_required'])) $st['required_value'] += (float)($item['value'] ?? 1);
         }
-        // 上传后即可见的缺卡扣款预览（用户手填 miss_deduct 优先，否则按阶梯规则算）
+        // 上传后即可见的扣款预览：严格按系统设置金额计算（关闭则 0）
         $st['miss_deduct'] = $missEnabled
-            ? round((float)($attendance['miss_deduct'] ?? 0)
-                + \App\Services\PayrollCalculator::missPunchAmount($st['miss'], $missFirst3, $missAfter3), 2)
-            : (float)($attendance['miss_deduct'] ?? 0);
+            ? round(\App\Services\PayrollCalculator::missPunchAmount((int)$st['miss'], $missFirst3, $missAfter3), 2)
+            : 0.0;
+        $st['late_deduct'] = $lateEnabled
+            ? round(((float)($st['late'] ?? 0) + (float)($st['early'] ?? 0)) * $latePer, 2)
+            : 0.0;
         return $st;
     }
 

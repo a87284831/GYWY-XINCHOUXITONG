@@ -29,6 +29,7 @@ class PayrollParityTest extends TestCase
             'allowances' => ['mode' => 'full'],
             'deduction_rules' => [
                 'miss_punch' => ['enabled' => true, 'first_3' => 30, 'after_3' => 50],
+                'late_early' => ['enabled' => true, 'per_time' => 30],
                 'absent' => ['enabled' => true, 'multiplier' => 3],
             ],
             'tax' => ['basic_deduction' => 5000, 'cum_start' => 'jan', 'brackets' => [
@@ -248,5 +249,19 @@ class PayrollParityTest extends TestCase
         $this->checkRow($r, '旷工罚款(454.55)', $r['other_d'], round(5000 / 22 * 2, 2));
         $this->checkRow($r, '应发合计', $r['gross'],
             round(5000 * 20 / 22 + 1000 * 20 / 22 - 30 - 5000 / 22 * 2, 2));
+    }
+
+    /** 迟到早退与缺卡扣款一律按系统设置金额核算，考勤表手填旧扣款列不参与 */
+    public function test_scenario10_deductions_follow_settings(): void
+    {
+        $this->seedRules();
+        $this->seedStaff(10, '王十二', 6000, 5000);
+        $d = $this->fullDays();
+        $d[1] = '迟'; $d[2] = '迟'; $d[3] = '早'; $d[4] = '缺';
+        $rows = $this->calc(['王十二' => $this->makeAtt($d, ['late_deduct' => 999, 'miss_deduct' => 888])]);
+        $r = $rows[10];
+        $this->checkRow($r, '迟到早退扣款(3×30=90)', $r['late_d'], 90.0);
+        $this->checkRow($r, '缺卡扣款(30)', $r['miss_d'], 30.0);
+        $this->checkRow($r, '应发(6000-120)', $r['gross'], 5880.0);
     }
 }

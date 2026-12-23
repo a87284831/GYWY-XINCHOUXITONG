@@ -1163,10 +1163,10 @@ class PayrollCalculator
         $missPunchEnabled = $this->rules->flag('deduction_rules.miss_punch.enabled', true);
         $missFirst3 = $this->rules->num('deduction_rules.miss_punch.first_3', 30);
         $missAfter3 = $this->rules->num('deduction_rules.miss_punch.after_3', 50);
-        $missPenalty = $missPunchEnabled
-            ? self::missPunchAmount($stats['miss'], $missFirst3, $missAfter3)
+        // 缺卡扣款一律以系统设置金额为准（不再叠加考勤表手填的缺卡扣款列）
+        $miss = $missPunchEnabled
+            ? round(self::missPunchAmount((int)$stats['miss'], $missFirst3, $missAfter3), 2)
             : 0.0;
-        $miss = round((float)($att['miss_deduct'] ?? 0) + $missPenalty, 2);
         $other = round((float)($att['other_deduct'] ?? 0) + $absentFine, 2);
 
         // 五险一金（个人）：分项先各自四舍五入到分，再合计——
@@ -1233,11 +1233,10 @@ class PayrollCalculator
         // 迟到早退自动扣款：按统计次数核算（考勤表仅保留"迟到(次)/早退(次)"统计列，扣款列已移除）
         $lateEarlyEnabled = $this->rules->flag('deduction_rules.late_early.enabled', true);
         $lateEarlyPer = $this->rules->num('deduction_rules.late_early.per_time', 10);
+        // 迟到早退扣款一律以系统设置金额为准（不再取考勤表手填扣款列的较大值）
         $lateD = $lateEarlyEnabled
-            ? (float)(($stats['late'] ?? 0) + ($stats['early'] ?? 0)) * $lateEarlyPer
+            ? round(((float)($stats['late'] ?? 0) + (float)($stats['early'] ?? 0)) * $lateEarlyPer, 2)
             : 0.0;
-        // 兼容旧模板：若考勤表仍手填了迟到早退扣款，则取较大值（不重复叠加）
-        $lateD = round(max($lateD, (float)($att['late_deduct'] ?? 0)), 2);
         $uniformD  = round((float)($att['uniform_deduct'] ?? 0), 2);
 
         // 变量池 → 交给用户公式
