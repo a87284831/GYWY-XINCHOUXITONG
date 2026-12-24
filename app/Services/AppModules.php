@@ -5,7 +5,9 @@ namespace App\Services;
 /**
  * 应用模块权限树：供前端“系统设置→权限”页渲染、以及菜单权限点展示。
  * 权限点 key 与前端 canPerm / ALL_MENUS 的 perm 一致。
- * 覆盖系统全部 12 个应用模块（与前端 APPS 菜单一一对应）。
+ * 只保留系统里实际实现的功能模块（与前端 APPS 菜单一一对应）：
+ * 人力资源 / 工程维保 / 采购管理 / 停车场管理 / 财务管理 / 报表中心 / 系统设置。
+ * 未实现的模块（合同管理、行政管理、房产管理、安保管理、保洁绿化、公告通知）已移除。
  */
 class AppModules
 {
@@ -24,36 +26,16 @@ class AppModules
                 ['perf', '绩效考核（发起/审批/填报）'],
                 ['perf_admin', '考核记录管理'],
             ]],
-            ['key' => 'contract', 'name' => '合同管理', 'icon' => '📄', 'color' => '#e74c3c', 'perms' => [
-                ['contract_view', '合同台账查看'],
-                ['contract_manage', '合同录入与管理'],
-            ]],
-            ['key' => 'admin', 'name' => '行政管理', 'icon' => '🏢', 'color' => '#8b5cf6', 'perms' => [
-                ['admin_view', '行政事务查看'],
-                ['admin_manage', '行政管理'],
-            ]],
 
-            ['key' => 'property', 'name' => '房产管理', 'icon' => '🏠', 'color' => '#1e40af', 'perms' => [
-                ['property_view', '房产台账查看'],
-                ['property_manage', '房产管理'],
-            ]],
             ['key' => 'maintain', 'name' => '工程维保', 'icon' => '🔧', 'color' => '#f59e0b', 'perms' => [
                 ['maint_fire', '消防维保台账与报表'],
                 ['maint_elev', '电梯维保台账与报表'],
                 ['maint_devices', '设备台账'],
                 ['maint_partners', '签约方维护'],
             ]],
-            ['key' => 'security', 'name' => '安保管理', 'icon' => '🛡️', 'color' => '#16a34a', 'perms' => [
-                ['security_view', '安保台账查看'],
-                ['security_manage', '安保管理'],
-            ]],
             ['key' => 'parking', 'name' => '停车场管理', 'icon' => '🚗', 'color' => '#f97316', 'perms' => [
                 ['parking_view', '停车登记查看'],
                 ['parking_manage', '门与字段配置（仅管理员）'],
-            ]],
-            ['key' => 'cleaning', 'name' => '保洁绿化', 'icon' => '🧹', 'color' => '#14b8a6', 'perms' => [
-                ['cleaning_view', '保洁绿化查看'],
-                ['cleaning_manage', '保洁绿化管理'],
             ]],
             ['key' => 'purchase', 'name' => '采购管理', 'icon' => '📦', 'color' => '#6366f1', 'perms' => [
                 ['purchase_view', '采购台账查看'],
@@ -73,13 +55,33 @@ class AppModules
                 ['salary_report', '薪酬报表'],
                 ['attendance_report', '考勤报表'],
             ]],
-            ['key' => 'notice', 'name' => '公告通知', 'icon' => '📢', 'color' => '#ef4444', 'perms' => [
-                ['notice_view', '公告查看'],
-                ['notice_manage', '公告发布与管理'],
-            ]],
             ['key' => 'setting', 'name' => '系统设置', 'icon' => '⚙️', 'color' => '#64748b', 'perms' => [
                 ['settings_manage', '系统设置（仅管理员）'],
             ]],
         ];
+    }
+
+    /** 当前有效的权限点 key 集合（用于剔除角色里已废弃的旧权限） */
+    public static function permissionKeys(): array
+    {
+        $out = [];
+        foreach (self::tree() as $m) {
+            foreach ($m['perms'] as $p) {
+                $out[] = $p[0];
+            }
+        }
+        return $out;
+    }
+
+    /** 过滤角色权限：只保留当前有效权限点，已废弃模块的旧权限自动剔除 */
+    public static function filterPerms(array $perms): array
+    {
+        $valid = array_flip(self::permissionKeys());
+        $out = [];
+        foreach ($perms as $p) {
+            $p = (string) $p;
+            if (isset($valid[$p]) && !in_array($p, $out, true)) $out[] = $p;
+        }
+        return $out;
     }
 }

@@ -257,7 +257,8 @@ class AdminController extends ApiController
         if ($account->role !== 'admin') return response()->json(['ok' => false, 'error' => '无权'], 403);
         $roles = DB::table('payroll_roles')->get()->map(function ($role) {
             $role->id = $role->role_key;
-            $role->perms = $this->jsonValue($role->permissions) ?: [];
+            // 只返回当前仍有效的权限点，剔除已下线模块残留的旧权限
+            $role->perms = \App\Services\AppModules::filterPerms($this->jsonValue($role->permissions) ?: []);
             unset($role->role_key, $role->permissions);
             return $role;
         });
@@ -390,9 +391,11 @@ class AdminController extends ApiController
             $id = trim((string) ($role['id'] ?? ''));
             $name = trim((string) ($role['name'] ?? ''));
             if ($id === '' || $name === '') continue;
+            // 保存时剔除已下线模块的旧权限点，避免后台残留无效数据
+            $perms = \App\Services\AppModules::filterPerms((array) ($role['perms'] ?? []));
             DB::table('payroll_roles')->updateOrInsert(['role_key' => $id], [
                 'name' => $name, 'scope' => in_array($role['scope'] ?? 'all', ['all', 'project'], true) ? $role['scope'] : 'all',
-                'permissions' => json_encode($role['perms'] ?? [], JSON_UNESCAPED_UNICODE),
+                'permissions' => json_encode($perms, JSON_UNESCAPED_UNICODE),
                 'data' => json_encode($role, JSON_UNESCAPED_UNICODE), 'updated_at' => now(), 'created_at' => now(),
             ]);
         }
