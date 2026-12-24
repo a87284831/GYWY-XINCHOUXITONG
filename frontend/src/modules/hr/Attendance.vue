@@ -54,6 +54,16 @@
           <span v-if="dirtyCount" class="hint" style="color:#b45309">有 {{ dirtyCount }} 行未保存；保存后实际出勤、各假别/缺卡/迟到早退与迟早/缺卡扣款自动重算</span>
           <span v-if="unknownCellCount" class="hint" style="color:#dc2626">有 {{ unknownCellCount }} 个格子符号无法识别，请修正后再保存</span>
         </div>
+        <div v-if="unknownCells.length" class="msg err" style="margin-bottom:8px;display:block">
+          <div style="margin-bottom:4px"><b>以下格子符号当前符号库识别不了（按不计勤处理，会导致出勤与扣款偏少）：</b>
+            <span v-if="unknownCells.length > 20">共 {{ unknownCells.length }} 处，仅列出前 20 处</span></div>
+          <div class="bad-list">
+            <span v-for="(c, i) in unknownCells.slice(0, 20)" :key="i" class="bad-chip" @click="focusBadCell(c)">
+              {{ c.key }} 第{{ c.day }}日「{{ c.symbol }}」
+            </span>
+          </div>
+          <div class="hint" style="margin-top:4px">点击上面的条目可定位到对应人员与日期格子；修改后自动重新统计。</div>
+        </div>
         <datalist id="att-sym-list">
           <option v-for="s in (view.symbols || [])" :key="s.symbol" :value="s.symbol">{{ s.name }}</option>
         </datalist>
@@ -84,9 +94,11 @@
                 <td>{{ view.rows[key].status || '-' }}</td>
                 <td>{{ (view.hire_dates || {})[key] || '-' }}</td>
                 <td v-for="d in daysInMonth" :key="d" class="day-cell">
-                  <input v-if="editableRow(key)" class="cell-in day-in" :value="(editRows[key] || {}).days?.[d - 1] || ''"
+                  <input v-if="editableRow(key)" class="cell-in day-in" :class="{ 'cell-bad': isBadCell(key, d - 1) }"
+                    :data-bad-cell="isBadCell(key, d - 1) ? key + '|' + (d - 1) : null"
+                    :value="(editRows[key] || {}).days?.[d - 1] || ''"
                     :list="'att-sym-list'" maxlength="6" @input="onDayInput(key, d - 1, $event.target.value)" />
-                  <span v-else>{{ (editRows[key] || {}).days?.[d - 1] || '' }}</span>
+                  <span v-else :class="{ 'cell-bad': isBadCell(key, d - 1) }" :data-bad-cell="isBadCell(key, d - 1) ? key + '|' + (d - 1) : null">{{ (editRows[key] || {}).days?.[d - 1] || '' }}</span>
                 </td>
                 <td class="num">
                   <input v-if="editableRow(key)" type="number" min="0" step="0.5" class="cell-in num-in" :value="numInput((editRows[key] || {}).req_attend)" @input="onFieldInput(key, 'req_attend', $event.target.value)" />
@@ -334,13 +346,33 @@ function statsOf(key) {
     late_deduct: s.late_deduct ?? 0,
   }
 }
-const unknownCellCount = computed(() => {
-  let n = 0
+const unknownCellCount = computed(() => unknownCells.value.length)
+// 无法识别的格子明细（人员 + 日期 + 填入内容）：用于表格标红与顶部清单
+const unknownCells = computed(() => {
+  const out = []
   for (const key of names.value) {
-    if (editableRow(key)) n += Number((rowComputed.value[key] || {}).unknown || 0)
+    const days = (editRows.value[key] || {}).days || []
+    for (let i = 0; i < daysInMonth.value; i++) {
+      const raw = String(days[i] ?? '').trim()
+      if (!raw) continue
+      if (!daySymbol(raw)) out.push({ key, day: i + 1, symbol: raw, idx: i })
+    }
   }
-  return n
+  return out
 })
+const badSet = computed(() => {
+  const m = {}
+  for (const c of unknownCells.value) m[c.key + '|' + c.idx] = c.symbol
+  return m
+})
+function isBadCell(key, idx) { return badSet.value[key + '|' + idx] !== undefined }
+// 点击顶部清单条目：高亮该人员行并定位到日期格子
+function focusBadCell(c) {
+  hlName.value = c.key
+  const el = document.querySelector(`[data-bad-cell="${c.key}|${c.idx}"]`)
+  if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' })
+  if (el && el.focus) el.focus()
+}
 const totals = computed(() => {
   const t = { req: 0, act: 0, personal: 0, sick: 0, maternity: 0, paid: 0, miss: 0, absent: 0, late: 0, early: 0, late_deduct: 0, miss_deduct: 0, coefSum: 0, coefCount: 0, money: {}, cf: {} }
   for (const m of MONEY_COLS) t.money[m.key] = 0
@@ -428,14 +460,17 @@ function cancelEdit() {
 async function attSave() {
   const keys = Object.keys(dirtyKeys.value).filter((k) => dirtyKeys.value[k])
   if (!keys.length) return
+  // 无法识别的格子逐个指出（人员 + 日期 + 填入内容），不只是一句汇总
+  const bad = unknownCells.value.filter((c) => keys.includes(c.key))
+  if (bad.length) {
+    const lines = bad.slice(0, 20).map((c) => `${c.key} 第${c.day}日「${c.symbol}」`).join('\n')
+    alert(`以下格子符号无法识别，请先修正再保存：\n${lines}` + (bad.length > 20 ? `\n…共 ${bad.length} 处` : ''))
+    return
+  }
   const payloadRows = []
   for (const key of keys) {
     const att = editRows.value[key]
     if (!editableRow(key)) { alert(`${key} 当前不可修改`); return }
-    for (let i = 0; i < 31; i++) {
-      const v = String(att.days[i] || '').trim()
-      if (v && !daySymbol(v)) { alert(`${key} 第${i + 1}日符号无效：${v}`); return }
-    }
     if (!(Number(att.req_attend) > 0)) { alert(`${key}：应出勤(手填)必须填写大于 0 的天数`); return }
     const row = {
       name: att.name, project: att.project, staff_id: att.staff_id,
@@ -713,4 +748,9 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
 .att-edit .total-row td.sticky-col { background: #f2f2f2; }
 .att-edit th.sticky-col, .att-edit td.sticky-col { box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; }
 .att-edit .last-sticky { box-shadow: 2px 0 5px rgba(15, 23, 42, 0.12); }
+.att-edit .cell-bad { border: 1px solid #dc2626 !important; background: #fef2f2 !important; color: #b91c1c; border-radius: 3px; }
+.att-edit tr.att-hl td { background: #fffbeb; }
+.bad-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.bad-chip { display: inline-block; padding: 1px 7px; border: 1px solid #fca5a5; background: #fef2f2; color: #b91c1c; border-radius: 10px; font-size: 12px; cursor: pointer; }
+.bad-chip:hover { background: #fee2e2; }
 </style>
