@@ -12,7 +12,7 @@ use Tests\TestCase;
 /**
  * 数据导出 → 考勤导出（GET /api/export/attendance）
  *
- * 覆盖：项目（全部/单项目）与人员类型（全部/管理/案场）组合、
+ * 覆盖：项目（全部/单项目）与人员类型（全部/管理/基层/案场）组合、
  * 合并表/全量数据包两种打包方式、未锁定项目提示不静默跳过、项目账号强制本项目。
  */
 class AttendanceExportRangeTest extends TestCase
@@ -65,10 +65,11 @@ class AttendanceExportRangeTest extends TestCase
         $this->staff(5, '钱乙案', 'case', '乙项目');
         $this->staff(6, '孙总部', 'hq', '物业公司总部');
         $this->staff(7, '周总部管', 'manager', '物业公司总部');
+        $this->staff(8, '吴总部基', 'staff', '物业公司总部');
 
         $this->block('甲项目', ['张甲管', '李甲案', '王甲基']);
         $this->block('乙项目', ['赵乙管', '钱乙案']);
-        $this->block('物业公司总部', ['孙总部', '周总部管']);
+        $this->block('物业公司总部', ['孙总部', '周总部管', '吴总部基']);
     }
 
     private function staff(int $id, string $name, string $type, string $project): void
@@ -138,6 +139,20 @@ class AttendanceExportRangeTest extends TestCase
         $this->assertNotContains('李甲案', $names, '案场人员不应出现在管理人员表');
         $this->assertNotContains('钱乙案', $names);
         $this->assertNotContains('周总部管', $names, '管理人员口径不含总部载体项目');
+    }
+
+    /** 人员类型新增「基层人员」：只含基层员工，不含管理/案场/总部人员 */
+    public function test_merged_all_staff_type_excludes_other_types_and_hq(): void
+    {
+        $preview = $this->getJson('/api/export/attendance?ym=' . self::YM . '&project=all&person_type=staff&mode=merged&dry_run=1', ['X-Token' => $this->adminToken]);
+        $preview->assertOk();
+        $this->assertSame('staff', $preview->json('person_type'));
+        $this->assertSame(1, $preview->json('rows'));
+
+        $book = $this->exportBook($this->adminToken, 'ym=' . self::YM . '&project=all&person_type=staff&mode=merged');
+        $names = $this->names($book);
+        $this->assertSame(['王甲基'], $names, '基层人员不含管理/案场/总部人员');
+        $this->assertNotContains('吴总部基', $names, '基层人员口径不含总部载体项目');
     }
 
     public function test_merged_single_project_case_has_no_project_column(): void

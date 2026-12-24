@@ -72,6 +72,7 @@ export function projectExportTarget(type, ym, project, isAdmin = true, isProject
 export const ATTENDANCE_EXPORT_TYPES = [
   { value: 'all', label: '全部人员' },
   { value: 'manager', label: '管理人员' },
+  { value: 'staff', label: '基层人员' },
   { value: 'case', label: '案场人员' },
 ]
 

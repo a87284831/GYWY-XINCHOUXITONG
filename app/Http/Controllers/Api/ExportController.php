@@ -783,7 +783,7 @@ class ExportController extends ApiController
      * 考勤导出（数据导出模块）：GET /api/export/attendance?ym=&project=&person_type=&mode=&dry_run=1
      *
      * - project=all（留空同义）= 全部项目；否则为单个项目
-     * - person_type=all|manager|case（管理人员/案场人员按月 categoryMap 分类，与工资核算同源）
+     * - person_type=all|manager|staff|case（管理人员/基层人员/案场人员按月 categoryMap 分类，与工资核算同源）
      * - mode=merged 全部项目合并一张表（含项目列）；mode=bundle 全量数据包（每项目一张 Sheet，
      *   项目维度固定为全部项目，人员类型筛选同样生效）
      * - 只导出已锁定月份；未锁定项目不静默跳过：dry_run=1 返回 skipped_unlocked 供前端提示，
@@ -802,12 +802,12 @@ class ExportController extends ApiController
             return response()->json(['ok' => false, 'error' => '打包方式参数错误'], 400);
         }
         $personType = $request->string('person_type')->toString() ?: 'all';
-        $typeMap = ['all' => '', 'manager' => 'manager', 'case' => 'case'];
+        $typeMap = ['all' => '', 'manager' => 'manager', 'staff' => 'staff', 'case' => 'case'];
         if (!array_key_exists($personType, $typeMap)) {
             return response()->json(['ok' => false, 'error' => '人员类型参数错误'], 400);
         }
         $category = $typeMap[$personType];
-        $typeLabel = ['all' => '全部人员', 'manager' => '管理人员', 'case' => '案场人员'][$personType];
+        $typeLabel = ['all' => '全部人员', 'manager' => '管理人员', 'staff' => '基层人员', 'case' => '案场人员'][$personType];
 
         // 项目范围：项目账号强制本项目；总部账号可选全部项目或单项目。
         // 全量数据包固定为全部项目（项目账号仍限本项目）。

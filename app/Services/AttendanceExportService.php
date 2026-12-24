@@ -55,8 +55,8 @@ class AttendanceExportService
             $catMap = PayrollCalculator::categoryMap($ym);
             $staff = $staff->filter(function ($p) use ($catMap, $category) {
                 if (($catMap[(int) $p->legacy_id] ?? 'staff') !== $category) return false;
-                // 管理人员不含总部载体项目：总部人员走自己的项目入口，避免重复数据源
-                return !($category === 'manager' && $p->project_name === PayrollCalculator::HQ_PROJECT);
+                // 总部人员不进「管理人员/基层人员」分类：总部人员走自己的项目入口，避免重复数据源
+                return !(in_array($category, ['manager', 'staff'], true) && $p->project_name === PayrollCalculator::HQ_PROJECT);
             });
         }
         foreach ($staff as $person) {

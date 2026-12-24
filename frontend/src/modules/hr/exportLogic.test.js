@@ -120,7 +120,7 @@ describe('attendanceExportTarget', () => {
     expect(() => attendanceExportTarget({ ym: '2026-11', personType: 'alien' })).toThrow(/人员类型/)
     expect(() => attendanceExportTarget({ ym: '2026-11', mode: 'alien' })).toThrow(/打包方式/)
   })
-  it('人员类型清单包含全部/管理/案场', () => {
-    expect(ATTENDANCE_EXPORT_TYPES.map((t) => t.value)).toEqual(['all', 'manager', 'case'])
+  it('人员类型清单包含全部/管理/基层/案场', () => {
+    expect(ATTENDANCE_EXPORT_TYPES.map((t) => t.value)).toEqual(['all', 'manager', 'staff', 'case'])
   })
 })
