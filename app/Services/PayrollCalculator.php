@@ -1380,14 +1380,13 @@ class PayrollCalculator
         }
         // 独立计税口径：年中入职只累计本系统内（入职月起）的收入/扣除/已预扣税，
         // 原单位数据不叠加，年度汇算清缴由员工自行处理
-        $cumIncome  = $incomeBefore + $gross;
-        $cumSocial  = $socialBefore + $social;
-        $cumSpec    = $specBefore + $spec;
-        // 累计减除费用：6万扣除模式全年按60000一次性扣除；普通模式按 每月减除额 × 月份数 累计
-        $cumDeduction = $taxMode === 1 ? 60000.0 : $basicDeduction * $monthNumber;
-        $cumTaxable = max(0, $cumIncome - $cumDeduction - $cumSocial - $cumSpec);
-        $cumTax     = $this->taxAmount($cumTaxable, $taxConfig);
-        $tax        = max(0, round($cumTax - $taxBefore, 2));
+        // 累计预扣个税：与微调重算共用 taxFromCumulative（唯一实现）
+        $taxInfo      = $this->taxFromCumulative($incomeBefore, $socialBefore, $specBefore, $taxBefore,
+            $gross, $social, $spec, $monthNumber, $taxMode, $taxConfig, $basicDeduction);
+        $tax          = $taxInfo['tax'];
+        $cumDeduction = $taxInfo['cum_deduction'];
+        $cumTaxable   = $taxInfo['cum_taxable'];
+        $cumTax       = $taxInfo['cum_tax'];
 
         $vars['gross'] = $gross;
         $vars['soc_total'] = round($social, 2);
@@ -1547,18 +1546,14 @@ class PayrollCalculator
                     $taxBefore    += (float)($old['actual_tax'] ?? 0) + (float)($old['tax_diff'] ?? 0);
                 }
             }
-            $cumIncome  = $incomeBefore + $gross;
-            $cumSocial  = $socialBefore + $soc;
-            $cumSpec    = $specBefore + $spec;
-            // 累计减除费用：6万扣除模式全年按60000一次性扣除；普通模式按 每月减除额 × 月份数 累计
-            $cumDeduction = $taxMode === 1 ? 60000.0 : $basicDeduction * $monthNumber;
-            $cumTaxable = max(0, $cumIncome - $cumDeduction - $cumSocial - $cumSpec);
-            $cumTax     = $this->taxAmount($cumTaxable, $taxConfig);
-            $tax        = max(0, round($cumTax - $taxBefore, 2));
-            $row['cum_deduction'] = round($cumDeduction, 2);
-            $row['cum_taxable'] = round($cumTaxable, 2);
-            $row['cum_tax'] = round($cumTax, 2);
-            $row['paid_before'] = round($taxBefore, 2);
+            // 微调后按新金额重新累计计税：与核算共用 taxFromCumulative（唯一实现）
+            $taxInfo = $this->taxFromCumulative($incomeBefore, $socialBefore, $specBefore, $taxBefore,
+                $gross, $soc, $spec, $monthNumber, $taxMode, $taxConfig, $basicDeduction);
+            $tax = $taxInfo['tax'];
+            $row['cum_deduction'] = $taxInfo['cum_deduction'];
+            $row['cum_taxable'] = $taxInfo['cum_taxable'];
+            $row['cum_tax'] = $taxInfo['cum_tax'];
+            $row['paid_before'] = $taxInfo['paid_before'];
         } else {
             // 兜底：无 staffId/ym（历史调用）时按单月简化计税
             $monthTaxable = max(0, $gross - $soc - $basicDeduction - $spec);
@@ -1786,6 +1781,34 @@ class PayrollCalculator
             $tax['brackets'] = self::DEFAULT_TAX_BRACKETS;
         }
         return $tax;
+    }
+
+    /**
+     * 累计预扣个税（核算与微调重算的唯一实现，防止两条路径口径漂移）。
+     * 口径：本期应扣 = 累计应纳税额 − 累计已预扣税额，负值按 0
+     * （税务总局公告 2018 年第 61 号：余额为负暂不退税，年度汇算多退少补）。
+     * 累计减除费用：6 万扣除模式全年 60000；普通模式 = 每月减除额 × 起算月起至本月月数。
+     *
+     * @return array{tax:float,cum_deduction:float,cum_taxable:float,cum_tax:float,paid_before:float}
+     */
+    private function taxFromCumulative(
+        float $incomeBefore, float $socialBefore, float $specBefore, float $taxBefore,
+        float $gross, float $social, float $spec,
+        int $monthNumber, int $taxMode, array $taxConfig, float $basicDeduction
+    ): array {
+        $cumIncome    = $incomeBefore + $gross;
+        $cumSocial    = $socialBefore + $social;
+        $cumSpec      = $specBefore + $spec;
+        $cumDeduction = $taxMode === 1 ? 60000.0 : $basicDeduction * $monthNumber;
+        $cumTaxable   = max(0, $cumIncome - $cumDeduction - $cumSocial - $cumSpec);
+        $cumTax       = $this->taxAmount($cumTaxable, $taxConfig);
+        return [
+            'tax'           => max(0, round($cumTax - $taxBefore, 2)),
+            'cum_deduction' => round($cumDeduction, 2),
+            'cum_taxable'   => round($cumTaxable, 2),
+            'cum_tax'       => round($cumTax, 2),
+            'paid_before'   => round($taxBefore, 2),
+        ];
     }
 
     /**

@@ -133,6 +133,27 @@ class PayrollAdjustLogTest extends TestCase
         $this->assertEqualsWithDelta((float) $before['base_pay'] / 2, (float) $after['base_pay'], 0.01);
     }
 
+    /** 微调产生新金额后，个税必须按累计口径重算（不能沿用微调前的税额） */
+    public function test_adjust_recomputes_cumulative_tax_with_new_gross(): void
+    {
+        $read = fn () => json_decode((string) DB::table('payroll_results')
+            ->where('year_month', self::YM)->where('staff_legacy_id', 2)->value('row_data'), true);
+
+        $before = $read();
+        $this->adjust(['reward' => 50000], '补发奖金')->assertOk();
+        $after = $read();
+
+        $this->assertGreaterThan((float) $before['gross'], (float) $after['gross'], '应发应随补发增加');
+        $this->assertGreaterThan((float) $before['actual_tax'], (float) $after['actual_tax'],
+            '应发增加后个税必须重算并增加，不能沿用原税额');
+        // 与累计口径勾稽：本期个税 = 累计应纳税额 − 累计已预扣（负值按 0）
+        $this->assertEqualsWithDelta(
+            max(0, round((float) $after['cum_tax'] - (float) $after['paid_before'], 2)),
+            (float) $after['actual_tax'], 0.01,
+            '微调后个税必须等于累计应纳税额减累计已预扣'
+        );
+    }
+
     public function test_each_adjust_appends_log_with_old_new_reason_and_operator(): void
     {
         // 记录微调前实发，供校验日志 row_before 快照
