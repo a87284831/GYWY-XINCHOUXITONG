@@ -69,6 +69,8 @@ class PayrollController extends ApiController
             $rowBlocks[$name] = $blockReason;
         }
         return response()->json(['ok' => true, 'ym' => $ym, 'project' => $project,
+            // 乐观锁版本号：前端保存时回传，后端据此拒绝基于旧版本的覆盖（缺此字段会导致保存被误判冲突）
+            'version' => (int) ($record->version ?? 0),
             'rows' => $this->jsonValue($record->rows),
             'order' => $order,
             'depts' => $depts,
