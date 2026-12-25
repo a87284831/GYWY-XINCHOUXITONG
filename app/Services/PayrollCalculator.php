@@ -393,6 +393,17 @@ class PayrollCalculator
                     'reason' => '绩效工资未计入：' . (self::PERF_ERROR_CN[$code] ?? $code) . '，请补录后重算',
                     'level' => 'danger',
                 ];
+            } elseif ($this->rules->flag('performance.enabled', true)
+                && empty($row['perf_detail']) && empty($row['perf_quarter']) && empty($row['perf_req'])
+                && (!array_key_exists('coef', $att) || $att['coef'] === null || $att['coef'] === '')
+                && (float)($row['perf_pay_ref'] ?? 0) > 0) {
+                // 月度绩效系数未录入（2026-12-25）：仍按 0 计、不阻断核算与归档，
+                // 但必须提示——系数留空与"有意为 0"外观相同，无提示则漏填无人察觉。
+                $warnings[] = [
+                    'name' => $row['name'], 'project' => $row['project'],
+                    'reason' => '本月绩效系数未录入（考勤表「绩效系数」列为空），绩效工资已按 0 计算；如非有意请补录后重算',
+                    'level' => 'info',
+                ];
             }
             // 符号失配不再静默：当前符号库识别不了的字符会被跳过，导致出勤少算 → 工资错误
             $unknown = self::unknownSymbols($att['days'] ?? [], $symbols);
