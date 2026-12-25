@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>薪酬核算界面 · 改造预览 v2</title>
+<style>
+  :root{
+    --brand-700:#0E42D2; --brand-600:#165DFF; --brand-500:#4080FF; --brand-50:#E8F3FF;
+    --text-1:#1D2129; --text-2:#4E5969; --text-3:#86909C; --text-4:#C9CDD4;
+    --border:#E5E6EB; --divider:#F2F3F5; --bg-page:#F7F8FA; --bg-card:#FFFFFF; --bg-subtle:#FAFBFC;
+    --success:#00B42A; --success-bg:#E9F7EC; --warning:#FF7D00; --warning-bg:#FFF3E8;
+    --danger:#F53F3F; --danger-bg:#FFECEC; --info:#165DFF; --info-bg:#E8F3FF;
+    --r-s:6px; --r-m:10px; --r-l:14px;
+    --sh-1:0 1px 2px rgba(29,33,41,.04),0 1px 6px rgba(29,33,41,.04);
+    --sh-2:0 2px 4px rgba(29,33,41,.04),0 10px 26px rgba(29,33,41,.08);
+    --font:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:var(--font);background:var(--bg-page);color:var(--text-1);font-size:14px;line-height:1.6;padding:20px}
+  .preview-note{max-width:1440px;margin:0 auto 12px;background:var(--info-bg);border:1px solid #C2D8FF;color:var(--brand-700);border-radius:var(--r-m);padding:10px 14px;font-size:12.5px}
+  .preview-note b{color:var(--brand-700)}
+  .frame{max-width:1440px;margin:0 auto;background:var(--bg-card);border-radius:var(--r-l);box-shadow:var(--sh-1);overflow:hidden;border:1px solid var(--border)}
+  .topbar{display:flex;align-items:center;gap:14px;padding:11px 20px;border-bottom:1px solid var(--border)}
+  .crumb{font-size:13px;color:var(--text-3)}
+  .crumb b{color:var(--text-1);font-weight:600}
+  .pay-tabs{display:inline-flex;background:var(--divider);border:1px solid var(--border);border-radius:var(--r-m);padding:3px;gap:3px;margin-left:auto}
+  .pay-tab{padding:7px 18px;border:none;border-radius:var(--r-s);font-size:13.5px;font-weight:600;cursor:pointer;background:transparent;color:var(--text-2)}
+  .pay-tab.active{background:var(--brand-600);color:#fff;box-shadow:0 1px 3px rgba(22,93,255,.35)}
+  .tab-apply{font-size:11px;color:var(--text-3);margin-left:8px}
+  .body{padding:14px 20px 22px}
+  .card{background:var(--bg-card);border:1px solid var(--border);border-radius:var(--r-m);padding:13px 16px;margin-bottom:12px;box-shadow:var(--sh-1)}
+  .card h3{font-size:13.5px;margin-bottom:9px;color:var(--text-1);font-weight:600;border-left:3px solid var(--brand-600);padding-left:8px;display:flex;align-items:center;justify-content:space-between}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .btn{padding:6px 14px;border:none;border-radius:var(--r-s);font-size:12.5px;cursor:pointer;background:var(--divider);color:var(--text-2);transition:filter .15s}
+  .btn:hover{filter:brightness(.97)}
+  .btn.primary{background:var(--brand-600);color:#fff}
+  .btn.danger{background:var(--danger);color:#fff}
+  .btn.success{background:var(--success);color:#fff}
+  .btn.warn{background:var(--warning);color:#fff}
+  .btn.sm{padding:3px 9px;font-size:11.5px}
+  .tag{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:500}
+  .tag.green{background:var(--success-bg);color:#0E8A22}.tag.blue{background:var(--info-bg);color:var(--brand-700)}
+  .tag.orange{background:var(--warning-bg);color:#C25D00}.tag.gray{background:var(--divider);color:var(--text-3)}
+  .tag.purple{background:#F1ECFF;color:#6A2FD9}.tag.red{background:var(--danger-bg);color:#C42020}
+
+  /* 操作区 */
+  .op-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .op-bar .meta{font-size:12px;color:var(--text-3)}
+  .op-bar .meta b{color:var(--text-1)}
+  .proj-picker{position:relative;display:inline-block}
+  .proj-picker-btn{padding:6px 12px;border:1px solid var(--border);border-radius:var(--r-s);background:var(--bg-card);font-size:12.5px;cursor:pointer;color:var(--text-1);display:inline-flex;align-items:center;gap:6px}
+  .proj-picker-btn:hover{border-color:var(--brand-500)}
+  .proj-picker-btn .cnt{background:var(--brand-50);color:var(--brand-700);padding:1px 7px;border-radius:999px;font-weight:600}
+  .proj-picker-btn .pend{background:var(--warning-bg);color:#C25D00;padding:1px 7px;border-radius:999px;font-weight:600;font-size:11px}
+  .proj-panel{display:none;position:absolute;top:calc(100% + 4px);left:0;background:var(--bg-card);border:1px solid var(--border);border-radius:var(--r-m);box-shadow:var(--sh-2);padding:0;z-index:30;width:372px;flex-direction:column;overflow:hidden}
+  .proj-panel.open{display:flex}
+  .pp-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 10px;background:var(--bg-subtle);border-bottom:1px solid var(--divider);font-size:11.5px;color:var(--text-3)}
+  .pp-head b{color:var(--brand-700);font-weight:700}
+  .pp-tabs{display:inline-flex;border:1px solid var(--border);border-radius:var(--r-s);overflow:hidden;background:var(--bg-card)}
+  .pp-tabs button{padding:3px 9px;font-size:11px;border:none;background:transparent;color:var(--text-2);cursor:pointer}
+  .pp-tabs button.on{background:var(--brand-600);color:#fff}
+  .proj-panel .p-row{display:flex;align-items:center;gap:6px;padding:7px 12px;font-size:12.5px;cursor:pointer;border-bottom:1px solid var(--divider)}
+  .proj-panel .p-row:hover{background:var(--brand-50)}
+  .pp-foot{display:flex;gap:6px;padding:8px 10px;border-top:1px solid var(--divider);background:var(--bg-subtle)}
+  .pp-legend{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:7px 10px;border-top:1px solid var(--divider);font-size:10.5px;background:var(--bg-card)}
+  .op-more{margin-left:auto}
+  .op-collapse{margin-top:10px;padding-top:10px;border-top:1px dashed var(--divider);display:none}
+  .op-collapse.open{display:block}
+
+  /* 视图切换 */
+  .view-toggle{display:inline-flex;border:1px solid var(--border);border-radius:var(--r-s);overflow:hidden}
+  .view-toggle button{padding:5px 12px;font-size:12px;border:none;background:var(--bg-card);color:var(--text-2);cursor:pointer}
+  .view-toggle button.on{background:var(--brand-600);color:#fff}
+
+  /* 项目进度状态条（考勤上传 + 工资核算 + 归档 三合一） */
+  .att-status{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px;padding:7px 10px;background:#f8fafc;border-radius:6px;border:1px solid #e2e8f0}
+  .att-status .lbl{font-weight:600;font-size:12px;color:#475569;flex:none}
+  .att-status .sum{font-size:11.5px;color:var(--text-3);flex:none;margin-right:4px}
+  .att-status .sum b{color:var(--brand-700);font-weight:700}
+  .att-chip{padding:2px 8px;border-radius:4px;font-size:11px;font-weight:500;border:1px solid;display:inline-flex;align-items:center;gap:5px}
+  .att-chip .nm{font-weight:600}
+  .att-chip .st{font-size:10.5px;opacity:.9}
+  .att-chip .st.ok{color:#16a34a}
+  .att-chip .st.no{color:#94a3b8}
+  .att-chip.done{color:#0E8A22;background:#f0fdf4;border-color:#16a34a44}
+  .att-chip.half{color:#C25D00;background:#FFF3E8;border-color:#FF7D0044}
+  .att-chip.none{color:#94a3b8;background:#f1f5f9;border-color:#94a3b833}
+  /* 项目下拉内的状态标记 */
+  .proj-panel .pmarks{margin-left:auto;display:inline-flex;gap:4px;flex:none}
+  .proj-panel .pstat{font-size:10.5px;padding:1px 6px;border-radius:999px;white-space:nowrap}
+  .proj-panel .pstat.ok{background:var(--success-bg);color:#0E8A22}
+  .proj-panel .pstat.no{background:var(--warning-bg);color:#C25D00}
+  .proj-panel .pstat.arch{background:#F1ECFF;color:#6A2FD9}
+  .proj-panel .pstat.unarch{background:var(--divider);color:var(--text-3)}
+  .proj-panel .p-row{display:flex;align-items:center;gap:6px}
+
+  /* 主表 */
+  .filter-row{margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .filter-row label{font-size:12px;color:var(--text-2);display:inline-flex;align-items:center;gap:5px}
+  .filter-row select{padding:5px 8px;border:1px solid var(--border);border-radius:6px;font-size:12px;background:var(--bg-card)}
+  .table-wrap{overflow:auto;border:1px solid var(--border);border-radius:var(--r-s);max-height:540px}
+  table.tb{width:100%;border-collapse:collapse;font-size:12.5px}
+  table.tb th{background:var(--bg-subtle);color:var(--text-2);padding:8px 10px;border:1px solid var(--border);white-space:nowrap;font-weight:600;text-align:left}
+  table.tb td{padding:8px 10px;border-bottom:1px solid var(--divider);white-space:nowrap;color:var(--text-1)}
+  table.tb thead .grp th{background:#EEF2FF;color:var(--brand-700);font-size:11.5px;text-align:center;border-bottom:none}
+  table.tb tbody tr{cursor:pointer}
+  table.tb tbody tr:hover td{background:var(--brand-50)}
+  table.tb .num{text-align:right;font-variant-numeric:tabular-nums}
+  table.tb .zero{color:var(--text-4)}
+  table.tb .key{font-weight:700}
+  table.tb .net{font-weight:700;color:var(--brand-700)}
+  table.tb .name{font-weight:600;color:var(--text-1)}
+  table.tb .exp{width:24px;text-align:center;color:var(--text-4);user-select:none;font-size:10px}
+  table.tb tr.expanded td{background:#FAFCFF}
+  .sub-cell{color:var(--text-3);font-size:11px}
+  .detail-row td{background:#FAFCFF !important;padding:0 !important;border-bottom:1px solid var(--divider);cursor:default}
+  .detail-box{padding:12px 16px 14px 44px}
+  .detail-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px 24px}
+  .detail-item{font-size:12px;color:var(--text-2);display:flex;justify-content:space-between;border-bottom:1px dashed var(--divider);padding-bottom:3px}
+  .detail-item b{color:var(--text-1);font-weight:600;font-variant-numeric:tabular-nums}
+  .detail-item .lbl{color:var(--text-3)}
+  .detail-item b .zero{color:var(--text-4);font-weight:400}
+  .detail-sect{font-size:11px;font-weight:700;color:var(--brand-700);letter-spacing:.05em;margin:10px 0 5px;grid-column:1/-1;display:flex;align-items:center;gap:8px}
+  .detail-sect::after{content:"";flex:1;height:1px;background:var(--divider)}
+  .detail-sect:first-child{margin-top:0}
+  tfoot td{background:var(--success-bg);font-weight:700}
+
+  .explain{font-size:11.5px;color:var(--text-3);margin-top:8px;line-height:1.7}
+  .explain code{background:var(--divider);padding:1px 5px;border-radius:4px;color:var(--text-2);font-size:11px}
+</style>
+</head>
+<body>
+
+<div class="preview-note">
+  💡 <b>改造预览 v5（仅作方案确认，未改线上代码）</b>。本版新增：下拉面板<b>每行同时显示「已核算/未核算」+「已归档/未归档」</b>。既可按「全部 / 待核算」筛选，也能一眼看到哪些项目核算了但还没归档。其余沿用：主表精简、0 值浅灰 —、点整行展开、四 tab 统一、导出不变。
+</div>
+
+<div class="frame">
+  <div class="topbar">
+    <div class="crumb">全部模块 / <b>薪资核算与人工微调</b></div>
+    <div class="pay-tabs">
+      <button class="pay-tab active">员工核算</button>
+      <button class="pay-tab">管理人员核算</button>
+      <button class="pay-tab">案场人员核算</button>
+      <button class="pay-tab">总部人员核算</button>
+    </div>
+    <span class="tab-apply">四个 tab 统一套用本方案</span>
+  </div>
+
+  <div class="body">
+    <label style="font-size:12.5px;color:var(--text-2)">核算月份 <input type="month" value="2024-10" style="padding:6px 9px;border:1px solid var(--border);border-radius:6px;font-size:12.5px"></label>
+
+    <!-- ① 操作区：折叠 -->
+    <div class="card" style="margin-top:10px">
+      <h3>员工核算操作
+        <button class="btn sm" onclick="document.getElementById('opCollapse').classList.toggle('open');this.textContent=this.textContent.includes('展开')?'收起高级选项 ▲':'展开高级选项 ▼'">展开高级选项 ▼</button>
+      </h3>
+      <div class="op-bar">
+        <button class="btn primary">开始核算（覆盖旧数据）</button>
+        <div class="proj-picker">
+          <button class="proj-picker-btn" onclick="document.getElementById('projPanel').classList.toggle('open')">
+            核算项目<span class="cnt">8/12</span>
+            <span class="pend">4 项待核算</span>
+          </button>
+          <div class="proj-panel" id="projPanel">
+            <div class="pp-head">
+              <span>已核算 <b>8</b>/12 · 已归档 <b>7</b>/12</span>
+              <span class="pp-tabs">
+                <button class="on" onclick="filterProj('all',this)">全部 12</button>
+                <button onclick="filterProj('todo',this)">待核算 4</button>
+              </span>
+            </div>
+            <label class="p-row" data-state="ok"><input type="checkbox" checked> 日照蓝钻庄园<span class="pmarks"><span class="pstat ok">已核算</span><span class="pstat arch">已归档</span></span></label>
+            <label class="p-row" data-state="ok"><input type="checkbox" checked> 南昌公园蓝湾<span class="pmarks"><span class="pstat ok">已核算</span><span class="pstat unarch">未归档</span></span></label>
+            <label class="p-row" data-state="ok"><input type="checkbox" checked> 南昌万众城<span class="pmarks"><span class="pstat ok">已核算</span><span class="pstat arch">已归档</span></span></label>
+            <label class="p-row" data-state="ok"><input type="checkbox" checked> 南昌万众城云境<span class="pmarks"><span class="pstat ok">已核算</span><span class="pstat arch">已归档</span></span></label>
+            <label class="p-row" data-state="ok"><input type="checkbox" checked> 临沂蓝湾公馆<span class="pmarks"><span class="pstat ok">已核算</span><span class="pstat arch">已归档</span></span></label>
+            <label class="p-row" data-state="ok"><input type="checkbox" checked> 九江蓝湾印象<span class="pmarks"><span class="pstat ok">已核算</span><span class="pstat arch">已归档</span></span></label>
+            <label class="p-row" data-state="ok"><input type="checkbox" checked> 抚州蓝湾<span class="pmarks"><span class="pstat ok">已核算</span><span class="pstat arch">已归档</span></span></label>
+            <label class="p-row" data-state="todo"><input type="checkbox"> 南昌蓝湾玖里<span class="pmarks"><span class="pstat no">未核算</span></span></label>
+            <label class="p-row" data-state="todo"><input type="checkbox"> 南昌万众城新锦<span class="pmarks"><span class="pstat no">未核算</span></span></label>
+            <label class="p-row" data-state="todo"><input type="checkbox"> 赣州蓝湾半岛<span class="pmarks"><span class="pstat no">未核算</span></span></label>
+            <label class="p-row" data-state="todo"><input type="checkbox"> 上饶蓝湾<span class="pmarks"><span class="pstat no">未核算</span></span></label>
+            <label class="p-row" data-state="todo"><input type="checkbox"> 南昌蓝湾半岛<span class="pmarks"><span class="pstat no">未核算</span></span></label>
+            <div class="pp-foot">
+              <button class="btn sm">全选</button><button class="btn sm">清空</button>
+              <button class="btn sm">仅勾选待核算 4 项</button>
+            </div>
+            <div class="pp-legend">
+              <span class="pstat ok">已核算</span><span class="pstat no">未核算</span>
+              <span class="pstat arch">已归档</span><span class="pstat unarch">未归档</span>
+              <span style="color:var(--text-3)">已归档 = 该项目该月薪资已锁定，不可改动</span>
+            </div>
+          </div>
+        </div>
+        <!-- 归档按钮（保留原 archiveHtml 功能） -->
+        <span class="tag red">已归档</span>
+        <button class="btn warn sm">解锁归档</button>
+        <span class="meta">核算时间 <b>2026-12-14 15:44</b></span>
+        <span class="op-more">
+          <button class="btn sm">导出当前项目表</button>
+          <button class="btn sm">版本历史</button>
+        </span>
+      </div>
+      <div class="op-collapse" id="opCollapse">
+        <div class="row">
+          <button class="btn sm">下载历史模板</button>
+          <button class="btn sm">导入历史工资</button>
+          <button class="btn danger sm">删除当月员工薪资数据</button>
+          <button class="btn sm">删除日志</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ② 结果表 -->
+    <div class="card">
+      <h3>员工核算结果明细
+        <span class="view-toggle">
+          <button class="on" id="btnCompact" onclick="switchView('compact')">精简视图</button>
+          <button id="btnFull" onclick="switchView('full')">完整视图</button>
+        </span>
+      </h3>
+
+      <!-- 项目状态全部收进「选择核算项目」下拉，此处不再单独占位 -->
+      <div class="filter-row">
+        <span class="tag blue">41 人</span>
+        <label>项目 <select><option>全部项目</option><option>日照蓝钻庄园</option></select></label>
+        <label>部门 <select><option>全部部门</option></select></label>
+      </div>
+
+      <!-- 精简视图 -->
+      <div id="viewCompact">
+        <div class="table-wrap">
+          <table class="tb">
+            <thead>
+              <tr class="grp">
+                <th style="width:24px"></th>
+                <th colspan="3">人员</th>
+                <th colspan="3">考勤参考</th>
+                <th colspan="5">薪资构成</th>
+                <th colspan="2">汇总</th>
+                <th></th>
+              </tr>
+              <tr>
+                <th></th><th>项目</th><th>姓名</th><th>状态</th>
+                <th class="num">出勤</th><th class="num">应出勤</th><th class="num">系数</th>
+                <th class="num">基本工资</th><th class="num">绩效工资</th><th class="num">补贴/扣款</th><th class="num">社保合计</th><th class="num">本月个税</th>
+                <th class="num">应发合计</th><th class="num">实发工资</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="compactBody"></tbody>
+            <tfoot>
+              <tr>
+                <td colspan="8" style="text-align:right">合计（41人）：</td>
+                <td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td>
+                <td class="num key">196,000.00</td>
+                <td class="num net">168,420.00</td>
+                <td></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+        <p class="explain">
+          ① 主表 <b>14 列</b>，1440 宽一屏可见无需横向滚动；金额为 0 显示浅灰 <code>—</code>，非零值自然突出。<br>
+          ② 「补贴/扣款」为该行<b>所有补贴奖励 − 所有扣款</b>的净合计（悬停可见明细，点行展开看全量）；「社保合计」「本月个税」直接在主表可见。<br>
+          ③ <b>导出不受影响</b>：导出工资表仍为完整 34 列详细版（纯数值 / 带公式双模式），本次只改页面展示，不动导出逻辑。
+        </p>
+      </div>
+
+      <!-- 完整视图（旧样式，保底） -->
+      <div id="viewFull" style="display:none">
+        <p class="explain">完整视图 = 现有 34 列全量平铺，仅当需要横向比对所有明细时切换；默认精简视图。</p>
+        <div class="table-wrap" style="max-height:380px">
+          <table class="tb" style="font-size:11.5px">
+            <thead><tr>
+              <th>项目</th><th>部门</th><th>职位</th><th>姓名</th><th>状态</th><th>入职日期</th>
+              <th class="num">固定月薪</th><th class="num">基本工资</th><th class="num">应出勤</th><th class="num">出勤</th><th class="num">绩效计薪</th><th class="num">系数</th>
+              <th class="num">基本(折算)</th><th class="num">绩效工资</th><th class="num">病假天</th><th class="num">病假工资</th>
+              <th class="num">夜班/话费</th><th class="num">餐补</th><th class="num">其他补贴</th><th class="num">奖励</th><th class="num">补发</th><th class="num">福利</th>
+              <th class="num">扣罚</th><th class="num">迟早扣</th><th class="num">缺卡扣</th><th class="num">其他扣</th><th class="num">工装扣</th>
+              <th class="num">应发</th><th class="num">社保</th><th class="num">附加扣除</th><th class="num">个税</th><th class="num">个税补差</th><th class="num net">实发</th><th>操作</th>
+            </tr></thead>
+            <tbody>
+              <tr><td>日照蓝钻</td><td>客服部</td><td>客服</td><td class="name">秦绪红</td><td><span class="tag green">正式</span></td><td>2026-06-02</td><td class="num">3,800.00</td><td class="num">1,900.00</td><td class="num">24</td><td class="num">24</td><td class="num">24</td><td class="num">1</td><td class="num">1,900.00</td><td class="num">1,530.00</td><td class="num">0</td><td class="num">0.00</td><td class="num">0.00</td><td class="num">0.00</td><td class="num">0.00</td><td class="num">0.00</td><td class="num">0.00</td><td class="num">0.00</td><td class="num">0.00</td><td class="num">0.00</td><td class="num">0.00</td><td class="num">0.00</td><td class="num">0.00</td><td class="num key">3,430.00</td><td class="num">391.78</td><td class="num">0.00</td><td class="num">0.00</td><td class="num">0.00</td><td class="num net">3,038.22</td><td><button class="btn sm">微调</button></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const rows = [
+    {proj:'日照蓝钻',dept:'客服部',pos:'客服',name:'秦绪红',status:'正式',hire:'2026-06-02',fixed:3800,base:1900,req:24,act:24,perf:24,coef:1,basePay:1900,perfPay:1530,sick:0,sickPay:0,night:0,meal:0,sub:0,reward:0,back:0,welfare:0,punish:0,late:0,miss:0,other:0,uniform:0,gross:3430,soc:391.78,spec:0,tax:0,taxDiff:0,net:3038.22,adj:false},
+    {proj:'日照蓝钻',dept:'客服部',pos:'客服',name:'肖传格',status:'试用',hire:'2026-06-15',fixed:3800,base:1900,req:24,act:24,perf:24,coef:1,basePay:1900,perfPay:1530,sick:0,sickPay:0,night:0,meal:0,sub:0,reward:0,back:0,welfare:0,punish:0,late:0,miss:0,other:0,uniform:0,gross:3430,soc:391.78,spec:0,tax:0,taxDiff:0,net:3038.22,adj:false},
+    {proj:'日照蓝钻',dept:'物业部',pos:'保安',name:'张永梅',status:'新聘',hire:'2026-05-11',fixed:3100,base:3100,req:25,act:25,perf:25,coef:0.7,basePay:3100,perfPay:500,sick:0,sickPay:0,night:0,meal:0,sub:0,reward:0,back:0,welfare:0,punish:0,late:0,miss:0,other:0,uniform:0,gross:3600,soc:380,spec:0,tax:0,taxDiff:0,net:3220,adj:true},
+    {proj:'日照蓝钻',dept:'物业部',pos:'保洁',name:'张玉',status:'正式',hire:'2020-08-14',fixed:5500,base:5500,req:24,act:24,perf:21.7,coef:1,basePay:5500,perfPay:2056.25,sick:0,sickPay:0,night:0,meal:0,sub:0,reward:0,back:0,welfare:0,punish:0,late:0,miss:0,other:0,uniform:0,gross:7556.25,soc:600,spec:0,tax:465.44,taxDiff:0,net:6490.81,adj:false},
+    {proj:'日照蓝钻',dept:'工程部',pos:'工程',name:'王丰兴',status:'正式',hire:'2021-05-10',fixed:6100,base:6100,req:24,act:24,perf:24,coef:1,basePay:6100,perfPay:3120,sick:0,sickPay:0,night:0,meal:0,sub:0,reward:0,back:0,welfare:0,punish:0,late:0,miss:0,other:0,uniform:0,gross:9220,soc:640,spec:0,tax:88.89,taxDiff:0,net:8491.11,adj:false},
+    {proj:'日照蓝钻',dept:'客服部',pos:'客服',name:'李娜',status:'正式',hire:'2022-03-01',fixed:4200,base:4200,req:24,act:23,perf:23,coef:1,basePay:4200,perfPay:1150,sick:1,sickPay:150,night:200,meal:300,sub:0,reward:500,back:0,welfare:0,punish:50,late:20,miss:0,other:0,uniform:0,gross:6330,soc:420,spec:0,tax:40.5,taxDiff:0,net:5869.50,adj:false},
+  ];
+  const zeroDash = v => (v==null||Number(v)===0)?'<span class="zero">—</span>':v.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const subsTotal = r => (r.night+r.meal+r.sub+r.reward+r.back+r.welfare) - (r.punish+r.late+r.miss+r.other+r.uniform);
+  const subsDetail = r => {
+    const parts=[];
+    if(r.night)parts.push(`夜班/话费 ${r.night}`);
+    if(r.meal)parts.push(`餐补 ${r.meal}`);
+    if(r.sub)parts.push(`其他补贴 ${r.sub}`);
+    if(r.reward)parts.push(`奖励 ${r.reward}`);
+    if(r.back)parts.push(`补发 ${r.back}`);
+    if(r.welfare)parts.push(`福利 ${r.welfare}`);
+    if(r.punish)parts.push(`扣罚 -${r.punish}`);
+    if(r.late)parts.push(`迟早扣 -${r.late}`);
+    if(r.miss)parts.push(`缺卡扣 -${r.miss}`);
+    if(r.other)parts.push(`其他扣 -${r.other}`);
+    if(r.uniform)parts.push(`工装扣 -${r.uniform}`);
+    return parts.length?parts.join('，'):'无';
+  };
+  const stTag = {'正式':'green','新聘':'blue','转正':'purple','试用':'orange','离职':'gray'};
+  const expanded = new Set();
+
+  function rowDetail(r){
+    const item=(lbl,val,raw)=>`<div class="detail-item"><span class="lbl">${lbl}</span><b>${raw!==undefined?raw:zeroDash(val)}</b></div>`;
+    return `<div class="detail-box"><div class="detail-grid">
+      <div class="detail-sect">人员信息</div>
+      ${item('部门',r.dept)}${item('职位',r.pos)}${item('入职日期',r.hire)}${item('固定月薪',r.fixed)}
+      <div class="detail-sect">考勤</div>
+      ${item('应出勤',r.req,r.req)}${item('实际出勤',r.act,r.act)}${item('绩效计薪',r.perf,r.perf)}${item('系数',r.coef,r.coef)}
+      <div class="detail-sect">薪资构成（基本 / 绩效 / 补贴奖励）</div>
+      ${item('基本工资(折算)',r.basePay)}${item('绩效工资',r.perfPay)}${item('病假天数',r.sick,r.sick)}${item('病假工资',r.sickPay)}
+      ${item('夜班/话费',r.night)}${item('餐补',r.meal)}${item('其他补贴',r.sub)}${item('奖励',r.reward)}
+      ${item('补发工资',r.back)}${item('福利',r.welfare)}
+      <div class="detail-sect">扣款 / 个税</div>
+      ${item('扣罚',r.punish)}${item('迟早扣',r.late)}${item('缺卡扣',r.miss)}${item('其他扣',r.other)}
+      ${item('工装扣',r.uniform)}${item('社保合计',r.soc)}${item('附加扣除',r.spec)}${item('本月个税',r.tax)}
+      ${item('个税补差',r.taxDiff)}${item('应发合计',r.gross)}${item('实发工资',r.net)}
+    </div></div>`;
+  }
+
+  function render(){
+    const tb=document.getElementById('compactBody');
+    tb.innerHTML=rows.map((r,i)=>{
+      const open=expanded.has(i);
+      const st=subsTotal(r);
+      return `<tr class="${open?'expanded':''}" onclick="toggleRow(${i})">
+        <td class="exp">${open?'▼':'▶'}</td>
+        <td>${r.proj}</td>
+        <td class="name">${r.name}${r.adj?'<span class="tag orange" style="margin-left:4px" title="本月有人工微调">调</span>':''}</td>
+        <td><span class="tag ${stTag[r.status]||'gray'}">${r.status}</span></td>
+        <td class="num">${r.act}</td>
+        <td class="num">${r.req}</td>
+        <td class="num">${r.coef}</td>
+        <td class="num">${zeroDash(r.basePay)}</td>
+        <td class="num">${zeroDash(r.perfPay)}</td>
+        <td class="num" title="${subsDetail(r)}">${zeroDash(st)}</td>
+        <td class="num">${zeroDash(r.soc)}</td>
+        <td class="num">${zeroDash(r.tax)}</td>
+        <td class="num key">${zeroDash(r.gross)}</td>
+        <td class="num net">${zeroDash(r.net)}</td>
+        <td><button class="btn sm" onclick="event.stopPropagation()">微调</button></td>
+      </tr>${open?`<tr class="detail-row"><td colspan="15">${rowDetail(r)}</td></tr>`:''}`;
+    }).join('');
+  }
+  function toggleRow(i){expanded.has(i)?expanded.delete(i):expanded.add(i);render();}
+  function switchView(v){
+    document.getElementById('viewCompact').style.display=v==='compact'?'block':'none';
+    document.getElementById('viewFull').style.display=v==='full'?'block':'none';
+    document.getElementById('btnCompact').classList.toggle('on',v==='compact');
+    document.getElementById('btnFull').classList.toggle('on',v==='full');
+  }
+  function filterProj(mode,btn){
+    document.querySelectorAll('.pp-tabs button').forEach(b=>b.classList.remove('on'));
+    btn.classList.add('on');
+    document.querySelectorAll('#projPanel .p-row').forEach(r=>{
+      r.style.display = (mode==='todo' && r.dataset.state!=='todo') ? 'none' : 'flex';
+    });
+  }
+  document.addEventListener('click',e=>{
+    const p=document.getElementById('projPanel');if(p&&!e.target.closest('.proj-picker'))p.classList.remove('open');
+  });
+  render();
+</script>
+</body>
+</html>
