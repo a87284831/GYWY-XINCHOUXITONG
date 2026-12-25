@@ -212,6 +212,30 @@ class AttendanceOnlineEditTest extends TestCase
         $this->assertStringContainsString('非负数字', (string) $resp->json('error'));
     }
 
+    /** 两人同时编辑同一项目：后提交者基于旧版本必须被拒绝，且不能覆盖先提交者（2026-12-25） */
+    public function test_concurrent_save_with_stale_version_is_rejected(): void
+    {
+        $v0 = (int) DB::table('payroll_attendance')->where('record_key', self::YM . '|' . self::PROJ)->value('version');
+        $this->assertSame(0, $v0, '存量块的版本号从 0 开始');
+
+        $first = $this->postJson('/api/attendance/save', [
+            'ym' => self::YM, 'project' => self::PROJ,
+            'rows' => [$this->baseRow(['coef' => 1.0])], 'version' => $v0,
+        ], ['X-Token' => $this->adminToken]);
+        $first->assertOk();
+        $this->assertSame(1, (int) DB::table('payroll_attendance')
+            ->where('record_key', self::YM . '|' . self::PROJ)->value('version'), '保存成功后版本号自增');
+
+        // 第二个人仍拿着打开页面时的旧版本 0 提交 → 409，且第一个人的修改不被覆盖
+        $second = $this->postJson('/api/attendance/save', [
+            'ym' => self::YM, 'project' => self::PROJ,
+            'rows' => [$this->baseRow(['coef' => 0.5])], 'version' => $v0,
+        ], ['X-Token' => $this->adminToken]);
+        $second->assertStatus(409);
+        $this->assertStringContainsString('已被他人修改', (string) $second->json('error'));
+        $this->assertEquals(1.0, (float) $this->attRow()['coef'], '不得覆盖他人已保存的修改');
+    }
+
     public function test_project_account_can_edit_own_project_and_unknown_row_rejected(): void
     {
         $this->save([$this->baseRow(['remark' => '项目改的'])], $this->projToken)->assertOk();

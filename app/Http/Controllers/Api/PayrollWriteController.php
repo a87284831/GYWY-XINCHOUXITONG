@@ -55,8 +55,7 @@ class PayrollWriteController extends ApiController
             $this->logOp($request, '薪资核算', "{$ym} 员工工资核算，项目：" . implode('、', $projects) . "，共 {$result['count']} 人");
             return response()->json(['ok' => true, 'count' => $result['count'], 'skipped' => $result['skipped'] ?? [], 'missing' => $result['missing'] ?? [], 'warnings' => $result['warnings'] ?? [], 'removed' => $result['removed'] ?? []]);
         } catch (\Throwable $e) {
-            report($e);
-            return response()->json(['ok' => false, 'error' => '核算失败：' . $e->getMessage()], 500);
+            return $this->calcError($e, '核算失败');
         }
     }
 
@@ -84,8 +83,7 @@ class PayrollWriteController extends ApiController
             $this->logOp($request, '薪资核算', "{$ym} 管理人员工资核算，共 {$result['count']} 人");
             return response()->json(['ok' => true, 'count' => $result['count'], 'skipped' => $result['skipped'], 'missing' => $result['missing'] ?? [], 'warnings' => $result['warnings'] ?? [], 'removed' => $result['removed'] ?? []]);
         } catch (\Throwable $e) {
-            report($e);
-            return response()->json(['ok' => false, 'error' => '管理人员核算失败：' . $e->getMessage()], 500);
+            return $this->calcError($e, '管理人员核算失败');
         }
     }
 
@@ -113,8 +111,7 @@ class PayrollWriteController extends ApiController
             $this->logOp($request, '薪资核算', "{$ym} 案场人员工资核算，共 {$result['count']} 人");
             return response()->json(['ok' => true, 'count' => $result['count'], 'skipped' => $result['skipped'], 'missing' => $result['missing'] ?? [], 'warnings' => $result['warnings'] ?? [], 'removed' => $result['removed'] ?? []]);
         } catch (\Throwable $e) {
-            report($e);
-            return response()->json(['ok' => false, 'error' => '案场人员核算失败：' . $e->getMessage()], 500);
+            return $this->calcError($e, '案场人员核算失败');
         }
     }
 
@@ -142,10 +139,30 @@ class PayrollWriteController extends ApiController
             $this->logOp($request, '薪资核算', "{$ym} 总部人员工资核算，共 {$result['count']} 人");
             return response()->json(['ok' => true, 'count' => $result['count'], 'skipped' => $result['skipped'], 'missing' => $result['missing'] ?? [], 'warnings' => $result['warnings'] ?? [], 'removed' => $result['removed'] ?? []]);
         } catch (\Throwable $e) {
-            report($e);
-            return response()->json(['ok' => false, 'error' => '总部人员核算失败：' . $e->getMessage()], 500);
+            return $this->calcError($e, '总部人员核算失败');
         }
     }
+    /**
+     * 核算/微调/导入异常落地（2026-12-25）：
+     *  - 数据库异常：对外只给错误码，SQL 语句与绑定值不外泄，详情进日志
+     *  - 业务异常（RuntimeException：归档锁定/并发重算/公式错误等）：原文展示，供财务定位
+     *  - 其他系统异常：只给错误码，详情进日志
+     */
+    private function calcError(\Throwable $e, string $label, int $status = 500): JsonResponse
+    {
+        // 注意 QueryException 继承自 PDOException → RuntimeException，必须先判断
+        if ($e instanceof \Illuminate\Database\QueryException) {
+            report($e);
+            $code = (string) $e->getCode() ?: 'SQL';
+            return response()->json(['ok' => false, 'error' => "{$label}：数据库操作异常（错误码 {$code}），详情已记录日志"], $status);
+        }
+        if ($e instanceof \RuntimeException) {
+            return response()->json(['ok' => false, 'error' => "{$label}：" . $e->getMessage()], 400);
+        }
+        report($e);
+        return response()->json(['ok' => false, 'error' => "{$label}：系统异常，请联系管理员查看日志"], $status);
+    }
+
     public function archive(Request $request, PayrollCalculator $calc): JsonResponse
     {
         $account = $this->requireAccount($request);
@@ -449,8 +466,7 @@ class PayrollWriteController extends ApiController
         try {
             $row = $calc->recomputeDerived($row, $staffId, $ym);
         } catch (\Throwable $e) {
-            report($e);
-            return response()->json(['ok' => false, 'error' => '微调重算失败：' . $e->getMessage()], 400);
+            return $this->calcError($e, '微调重算失败', 400);
         }
         // 实发下限保护台账：微调后若实发被置 0，把原始负值回传给前端提示
         $netFlooredRaw = null;
@@ -1010,8 +1026,7 @@ class PayrollWriteController extends ApiController
             DB::commit();
         } catch (\Throwable $e) {
             DB::rollBack();
-            report($e);
-            return response()->json(['ok' => false, 'error' => '导入失败，已全部回滚，未修改任何数据：' . $e->getMessage()], 500);
+            return $this->calcError($e, '导入失败，已全部回滚，未修改任何数据', 500);
         }
 
         // 有错误时生成错误报告 xlsx，供前端下载核对源表

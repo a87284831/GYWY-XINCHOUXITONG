@@ -38,7 +38,8 @@
             <div class="row">
               <label class="fld"><input type="checkbox" v-model="fm.seg"> 月中调薪按生效日期分段折算</label>
               <label class="fld" style="margin-left:16px">折算基数 <select v-model="fm.prorate" style="width:120px">
-                <option value="required">按应出勤天数</option><option value="calendar">按自然天数</option></select></label>
+                <option value="required">按应出勤天数</option><option value="calendar">按自然天数</option></select>
+                <span style="color:#94a3b8;font-size:12px;margin-left:6px">仅当考勤表缺少「应出勤」列时生效；正常上传的考勤表以表内应出勤为准</span></label>
             </div>
           </template>
           <template v-else-if="sec === '② 绩效工资'">

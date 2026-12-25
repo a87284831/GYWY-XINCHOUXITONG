@@ -75,6 +75,9 @@ class PayrollCalculator
     /** 总部载体项目名（与 payroll_projects 表一致）：该项目人员走自己的考勤/工资入口，不计入跨项目管理表 */
     public const HQ_PROJECT = '物业公司总部';
 
+    /** 季度绩效系数预取："staffId|ym" => coef|null；由 calculateGroup 一次填充，避免逐人查「本月已存工资行」造成 N+1 */
+    private array $rowCoefPrefetch = [];
+
     /**
      * 考勤下拉框的跨项目虚拟"项目"：哨兵值 => [显示名, 人员分类]。
      * 下载 = 全公司该类人员（按项目分组）一张表；上传 = 按人合并回各自项目考勤块。
@@ -277,6 +280,10 @@ class PayrollCalculator
         $historyFloor = $this->rules->str('tax.cum_start', 'jan') === 'prev_dec'
             ? ((int)substr($ym, 0, 4) - 1) . '-12'
             : substr($ym, 0, 4) . '-01';
+        // 季度/半年度绩效回溯窗口：起算月可能晚于季初（1 月算上年 Q4、7 月算上半年），
+        // 预取下界再前移 5 个月，让 accumulatePeriodPerf 全部命中内存，消除逐人回退查库。
+        // 个税累计仍按各人 startMonth 逐行过滤，多取的历史行不计入。
+        $historyFloor = date('Y-m', strtotime($historyFloor . '-01 -5 month'));
         $historyByStaff = collect();
         if (!$staff->isEmpty()) {
             $historyByStaff = DB::table('payroll_results')
@@ -284,6 +291,21 @@ class PayrollCalculator
                 ->where('year_month', '<', $ym)
                 ->whereIn('staff_legacy_id', $staff->pluck('legacy_id')->all())
                 ->get()->groupBy('staff_legacy_id');
+        }
+
+        // 季度绩效法人员需读「本月已存工资行」里弹窗录入的系数：一次性预取，避免逐人查库（N+1）
+        $this->rowCoefPrefetch = [];
+        if (!$staff->isEmpty()) {
+            $rows = DB::table('payroll_results')
+                ->where('year_month', $ym)
+                ->where('archived', false)
+                ->whereIn('staff_legacy_id', $staff->pluck('legacy_id')->all())
+                ->get(['staff_legacy_id', 'row_data']);
+            foreach ($rows as $r) {
+                $rd = $this->jsonValue($r->row_data) ?: [];
+                $this->rowCoefPrefetch[$r->staff_legacy_id . '|' . $ym] =
+                    (isset($rd['coef']) && is_numeric($rd['coef'])) ? (float) $rd['coef'] : null;
+            }
         }
 
         // 安全护栏：该月没有任何可用考勤就别动已有结果（防止 recalc 把有结果无考勤的历史清空）
@@ -1132,11 +1154,18 @@ class PayrollCalculator
                 // 季度绩效法：季度型（总部三档、管理人员经理级）按季度累计发放，其余档位月度发放
                 // 已存工资行里可能有弹窗录入的系数：所有档位都要读，不能只读经理级，
                 // 否则专员/主管级永远只能拿到考勤系数（2026-10-21 总部 4 月缺系数事故）
-                $existingRow = DB::table('payroll_results')->where('staff_legacy_id', (int)$person->legacy_id)->where('year_month', $ym)->where('archived', false)->first();
-                $rowCoef = null;
-                if ($existingRow && $existingRow->row_data) {
-                    $rd = json_decode((string)$existingRow->row_data, true) ?: [];
-                    if (isset($rd['coef']) && is_numeric($rd['coef'])) $rowCoef = (float)$rd['coef'];
+                $coefKey = (int)$person->legacy_id . '|' . $ym;
+                if (array_key_exists($coefKey, $this->rowCoefPrefetch)) {
+                    // 核算主路径：命中预取（同月同人唯一行），不再逐人查库
+                    $rowCoef = $this->rowCoefPrefetch[$coefKey];
+                } else {
+                    // 微调重算等其他入口未预取：按原逻辑查库
+                    $existingRow = DB::table('payroll_results')->where('staff_legacy_id', (int)$person->legacy_id)->where('year_month', $ym)->where('archived', false)->first();
+                    $rowCoef = null;
+                    if ($existingRow && $existingRow->row_data) {
+                        $rd = json_decode((string)$existingRow->row_data, true) ?: [];
+                        if (isset($rd['coef']) && is_numeric($rd['coef'])) $rowCoef = (float)$rd['coef'];
+                    }
                 }
                 $year = (int)substr($ym, 0, 4);
                 $month = (int)substr($ym, 5, 2);

@@ -491,7 +491,7 @@ async function attSave() {
   }
   saving.value = true
   try {
-    const r = await api('/api/attendance/save', { body: { ym: ui.month, project: curProj.value, rows: payloadRows } })
+    const r = await api('/api/attendance/save', { body: { ym: ui.month, project: curProj.value, rows: payloadRows, version: (view.value && view.value.version) || 0 } })
     toast(`已保存 ${r.updated || payloadRows.length} 行考勤，统计与扣款已自动重算`)
     dirtyKeys.value = {}
     await refreshStatus()

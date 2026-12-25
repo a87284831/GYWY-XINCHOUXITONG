@@ -145,14 +145,25 @@ class AdminController extends ApiController
             'org_transfer_logs', 'app_messages',
         ];
         $cleared = [];
-        foreach ($tables as $t) {
-            try {
-                $n = DB::table($t)->count();
-                DB::table($t)->delete();
-                $cleared[$t] = $n;
-            } catch (\Throwable $e) {
-                $cleared[$t] = 'ERR: ' . $e->getMessage();
-            }
+        // 主库业务表整体一个事务：中途系统级异常（连接中断/超时/致命错误）则全部回滚，
+        // 避免"人员删了、考勤还留着"的半残状态（2026-12-25）。单表不存在仍按原逻辑跳过。
+        try {
+            DB::transaction(function () use ($tables, &$cleared) {
+                foreach ($tables as $t) {
+                    try {
+                        $n = DB::table($t)->count();
+                        DB::table($t)->delete();
+                        $cleared[$t] = $n;
+                    } catch (\Throwable $e) {
+                        $cleared[$t] = 'ERR: ' . $e->getMessage();
+                    }
+                }
+                // 账号与人员解绑放在同一事务内：主库层面要么全清、要么全不动
+                DB::table('payroll_accounts')->update(['staff_id' => null]);
+            });
+        } catch (\Throwable $e) {
+            report($e);
+            return response()->json(['ok' => false, 'error' => '清除失败，已全部回滚，业务数据未发生变化：' . $e->getMessage()], 500);
         }
         // 采购系统业务数据（采购库默认在主库 payroll；保留项目/账号/填报窗口/系统设置等配置）
         $procTables = [
@@ -180,8 +191,7 @@ class AdminController extends ApiController
         } catch (\Throwable $e) {
             $cleared['attachment_files'] = 'ERR: ' . $e->getMessage();
         }
-        // 账号与人员解绑（账号保留，人员已清空）
-        DB::table('payroll_accounts')->update(['staff_id' => null]);
+        // 账号与人员解绑已在上面事务内完成（payroll_accounts.staff_id = null）
         // 清空操作日志
         DB::table('legacy_json_snapshots')->where('file_name', 'op_logs.json')
             ->update(['payload' => json_encode([])]);

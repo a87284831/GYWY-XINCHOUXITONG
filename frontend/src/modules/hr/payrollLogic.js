@@ -156,7 +156,9 @@ export function calcProjectFilterValue(calcProjects, validProjects) {
   return sel.length === 1 ? sel[0] : ''
 }
 
-/** 总部载体项目名（兼容历史两种写法）：员工核算/项目工资表不参与 */
+/** 总部载体项目名（兼容历史两种写法）：员工核算/项目工资表不参与。
+ *  注意：双名兼容是有意设计，勿单方面删除；后端 App\Services\PayrollCalculator::HQ_PROJECT
+ *  目前只认「物业公司总部」，若将来真的出现名为「物业总部」的项目，需同步后端判定。 */
 export const HQ_PROJECT_NAMES = ['物业公司总部', '物业总部']
 
 export function isHqProject(name) {

@@ -304,6 +304,8 @@ class PayrollController extends ApiController
         $firstReason = '';
         foreach ($rowBlocks as $r) { if ($r !== '') { $firstReason = $r; break; } }
         return response()->json(['ok' => true, 'ym' => $ym, 'project' => $project,
+            // version 供在线保存做乐观锁（并发覆盖保护）；虚拟组多块时前端不会校验
+            'version' => (int) ($record->version ?? 0),
             'rows' => $rows, 'order' => array_keys($rows), 'depts' => $depts, 'hire_dates' => $hireDates, 'stats' => $stats, 'locked' => false,
             'symbols' => $editor['symbols'], 'deduction_rules' => $editor['deduction_rules'], 'custom_fields' => $editor['custom_fields'],
             'row_projects' => $rowProjects, 'row_names' => $rowNames, 'row_edit_blocks' => $rowBlocks,

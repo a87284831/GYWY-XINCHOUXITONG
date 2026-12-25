@@ -520,10 +520,14 @@ class AttendanceController extends ApiController
         if (!$group && $project === '') {
             return response()->json(['ok' => false, 'error' => '项目无效'], 400);
         }
+        // 乐观锁（2026-12-25）：前端带回打开页面时的考勤块版本号。
+        // 虚拟组是多块合并视图，一个版本号无法代表多个块，故不做版本校验（保持原行为）。
+        $clientVersion = $request->input('version');
+        $clientVersion = ($clientVersion === null || $clientVersion === '') ? null : (int) $clientVersion;
+        $enforceVersion = !$group && $clientVersion !== null;
         $incoming = $request->input('rows');
         if (!is_array($incoming) || !$incoming) {
-            return response()->json(['ok' => false, 'error' => '没有需要保存的考勤行'], 400);
-        }
+            return response()->json(['ok' => false, 'error' => '没有需要保存的考勤行'], 400);        }
         $symbols = \App\Services\PayrollCalculator::symbols();
         $rules = new \App\Services\CalcRules();
         $missEnabled = $rules->flag('deduction_rules.miss_punch.enabled', true);
@@ -673,7 +677,8 @@ class AttendanceController extends ApiController
                 ], 400);
             }
         }
-        DB::transaction(function () use ($updates, $blocks, $ym) {
+        try {
+            DB::transaction(function () use ($updates, $blocks, $ym, $enforceVersion, $clientVersion) {
             foreach ($updates as $proj => $names) {
                 $record = $blocks[$proj]['record'];
                 $rows = $blocks[$proj]['rows'];
@@ -690,13 +695,23 @@ class AttendanceController extends ApiController
                 $data['project'] = $proj;
                 $data['rows'] = $ordered;
                 $data['order'] = array_keys($ordered);
-                DB::table('payroll_attendance')->where('id', $record->id)->update([
+                $q = DB::table('payroll_attendance')->where('id', $record->id);
+                // 版本比对：只接受"基于当前版本"的保存，防止整块 rows 覆盖他人刚保存的修改
+                if ($enforceVersion) $q->where('version', $clientVersion ?? 0);
+                $affected = $q->update([
                     'rows' => json_encode($ordered, JSON_UNESCAPED_UNICODE),
                     'data' => json_encode($data, JSON_UNESCAPED_UNICODE),
+                    'version' => DB::raw('version + 1'),
                     'updated_at' => now(),
                 ]);
+                if ($enforceVersion && $affected === 0) {
+                    throw new \RuntimeException('考勤数据已被他人修改，请刷新页面后重新编辑（本次修改未保存）');
+                }
             }
-        });
+            });
+        } catch (\RuntimeException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 409);
+        }
         $totalRows = 0;
         foreach ($updates as $names) $totalRows += count($names);
         $label = $group ? $group['label'] : $project;
