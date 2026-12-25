@@ -630,6 +630,11 @@ class AttendanceController extends ApiController
             $att['days'] = $days;
             $att['req_attend'] = $req;
             $att['act_attend'] = round((float) $st['attend'], 2);
+            // 实际出勤不得大于应出勤：超额会按 act/req 比例放大基本工资，整单拒绝
+            if ($req > 0 && $att['act_attend'] > $req) {
+                $errors[] = "{$name}：实际出勤 {$att['act_attend']} 天不能大于应出勤 {$req} 天";
+                continue;
+            }
             $att['stat_personal'] = round((float) $st['personal'], 2);
             $att['stat_sick'] = round((float) $st['sick'], 2);
             $att['stat_maternity'] = round((float) $st['maternity'], 2);
@@ -980,6 +985,18 @@ class AttendanceController extends ApiController
             }
             // 逐列比对统计列与符号统计（只比对表里实际存在的列；空值视为未填，不参与比对）
             $grid = \App\Services\PayrollCalculator::attendanceStats($daysData, $symbols);
+            // 实际出勤不得大于应出勤：超额会按 act/req 比例放大基本工资，整单拒绝。
+            // 列值为空时回退符号统计值，与核算口径一致。
+            $reqNum = $record['req_attend'] ?? null;
+            $actNum = $record['act_attend'] ?? ($grid['attend'] ?? null);
+            if ($reqNum !== null && $actNum !== null && (float) $reqNum > 0 && (float) $actNum > (float) $reqNum) {
+                $errors[] = $this->noticeItem(
+                    'act_exceeds_req',
+                    "第{$row}行 {$name}：实际出勤 " . (float) $actNum . ' 天大于应出勤 ' . (float) $reqNum . ' 天',
+                    '实际出勤不能大于应出勤',
+                    ['row' => $row, 'name' => $name, 'field' => 'act_attend', 'label' => '实际出勤']
+                );
+            }
             foreach ($statChecks as $key => $chk) {
                 if (!array_key_exists($key, $record) || $record[$key] === null) continue;
                 $filled = (float) $record[$key];

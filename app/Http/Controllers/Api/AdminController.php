@@ -336,7 +336,7 @@ class AdminController extends ApiController
                 'updated_at' => now()];
             if ($password !== '') {
                 if (strlen($password) < 8) return response()->json(['ok' => false, 'error' => '密码至少8位'], 400);
-                $update['password_hash'] = hash('sha256', 'gwxy_' . $password);
+                $update['password_hash'] = Hash::make($password); // 新密码一律 bcrypt，不再写无盐 SHA-256
                 // 管理员重置密码后，下次登录须修改密码
                 $oldData['must_change_password'] = true;
                 $update['data'] = json_encode($oldData, JSON_UNESCAPED_UNICODE);
@@ -357,7 +357,7 @@ class AdminController extends ApiController
         DB::table('payroll_accounts')->insert(['legacy_id' => $newId, 'username' => $input['username'],
             'name' => $data['name'], 'role' => $data['role'], 'project_name' => $project,
             'staff_id' => $staffId, 'enabled' => $enabled,
-            'password_hash' => hash('sha256', 'gwxy_' . $password), 'data' => json_encode($dataInput, JSON_UNESCAPED_UNICODE),
+            'password_hash' => Hash::make($password), 'data' => json_encode($dataInput, JSON_UNESCAPED_UNICODE),
             'created_at' => now(), 'updated_at' => now()]);
         $this->logOp($request, '账号管理', "新增账号 {$input['username']}（角色 {$role->role_key}）");
         return response()->json(['ok' => true, 'id' => $newId]);
@@ -409,11 +409,9 @@ class AdminController extends ApiController
         if ($account instanceof JsonResponse) return $account;
         $old = (string) $request->input('old'); $new = (string) $request->input('new');
         if (strlen($new) < 8) return response()->json(['ok' => false, 'error' => '新密码至少8位'], 400);
-        // 兼容 bcrypt（登录后自动迁移）与旧版 SHA-256 两种密码哈希
+        // 只认 bcrypt（与登录口径一致；无盐 SHA-256 兼容已随终检移除）
         $storedHash = (string) $account->password_hash;
-        $oldValid = (str_starts_with($storedHash, '$2y$') || str_starts_with($storedHash, '$2b$'))
-            ? Hash::check($old, $storedHash)
-            : hash_equals($storedHash, hash('sha256', 'gwxy_' . $old));
+        $oldValid = Hash::check($old, $storedHash);
         if (!$oldValid) {
             return response()->json(['ok' => false, 'error' => '原密码错误'], 400);
         }

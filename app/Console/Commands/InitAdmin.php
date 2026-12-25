@@ -38,7 +38,7 @@ class InitAdmin extends Command
         DB::table('payroll_accounts')->insert([
             'legacy_id' => $newId, 'username' => $username, 'name' => $name,
             'role' => 'admin', 'project_name' => null,
-            'password_hash' => hash('sha256', 'gwxy_' . $password),
+            'password_hash' => password_hash($password, PASSWORD_BCRYPT),
             'data' => '{}', 'created_at' => now(), 'updated_at' => now(),
         ]);
         $this->info("管理员账号创建成功：{$username}（role=admin，legacy_id={$newId}）");

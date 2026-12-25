@@ -25,7 +25,7 @@ class PayrollYearController extends ApiController
     /** GET /api/payroll/annual?year=2026&project=&name= */
     public function data(Request $request)
     {
-        $account = $this->requireAccount($request);
+        $account = $this->requirePerm($request, 'payroll');
         if ($account instanceof JsonResponse) return $account;
         if ($deny = $this->denyProjectScope($request, $account, 'data')) return $deny;
         $year = $this->year($request);
@@ -36,7 +36,7 @@ class PayrollYearController extends ApiController
     /** GET /api/payroll/annual/export?year=2026&project=&name= */
     public function export(Request $request)
     {
-        $account = $this->requireAccount($request);
+        $account = $this->requirePerm($request, 'payroll');
         if ($account instanceof JsonResponse) return $account;
         if ($deny = $this->denyProjectScope($request, $account, 'export')) return $deny;
         $year = $this->year($request);

@@ -6,20 +6,8 @@ use PHPUnit\Framework\TestCase;
 
 class AuthSecurityTest extends TestCase
 {
-    public function test_password_hash_uses_static_salt(): void
-    {
-        $password = 'test123';
-        $hash = hash('sha256', 'gwxy_' . $password);
-        $this->assertEquals(64, strlen($hash));
-        $this->assertEquals($hash, hash('sha256', 'gwxy_' . $password));
-    }
-
-    public function test_different_passwords_produce_different_hashes(): void
-    {
-        $hash1 = hash('sha256', 'gwxy_' . 'password1');
-        $hash2 = hash('sha256', 'gwxy_' . 'password2');
-        $this->assertNotEquals($hash1, $hash2);
-    }
+    // 旧无盐 SHA-256 口令兼容已随上线前终检移除（生产旧哈希账号为 0），相关算法用例同步删除。
+    // 以下用例仍有效：hash_equals 防时序比较继续用于工资条证件尾号校验。
 
     public function test_hash_equals_is_timing_safe(): void
     {

@@ -65,7 +65,7 @@ class ExportController extends ApiController
     /** 导出模式选项（前端读取默认值用，避免前后端各写一份默认配置）。 */
     public function exportMode(Request $request)
     {
-        $account = $this->requireAccount($request);
+        $account = $this->requirePerm($request, 'export');
         if ($account instanceof JsonResponse) return $account;
         $default = $this->resolveExportMode($request);
         return response()->json([
@@ -80,7 +80,7 @@ class ExportController extends ApiController
 
     public function project(Request $request)
     {
-        $account = $this->requireAccount($request);
+        $account = $this->requirePerm($request, 'export');
         if ($account instanceof JsonResponse) return $account;
         $ym = $request->string('ym')->toString();
         $deny = $this->denyProjectNotArchived($account, $ym);
@@ -96,7 +96,7 @@ class ExportController extends ApiController
 
     public function summary(Request $request, bool $digest = false)
     {
-        $account = $this->requireAccount($request);
+        $account = $this->requirePerm($request, 'export');
         if ($account instanceof JsonResponse) return $account;
         $ym = $request->string('ym')->toString();
         $deny = $this->denyProjectNotArchived($account, $ym);
@@ -556,12 +556,14 @@ class ExportController extends ApiController
      */
     public function summaryExport(Request $request)
     {
-        $account = $this->requireAccount($request);
+        $account = $this->requirePerm($request, 'export');
         if ($account instanceof JsonResponse) return $account;
         $ym = $request->string('ym')->toString();
         if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $ym)) {
             return response()->json(['ok' => false, 'error' => '月份无效'], 400);
         }
+        // 与员工工资表导出同一口径：项目账号须等本月薪资核定（归档）后才能导出汇总
+        if ($deny = $this->denyProjectNotArchived($account, $ym)) return $deny;
         $query = DB::table('payroll_results')->where('year_month', $ym);
         if ($this->isProjectScope($account)) {
             $query->where('project_name', $account->project_name);
@@ -727,7 +729,7 @@ class ExportController extends ApiController
     }
     public function projectsAll(Request $request)
     {
-        $account = $this->requireAccount($request);
+        $account = $this->requirePerm($request, 'export');
         if ($account instanceof JsonResponse) return $account;
         $ym = $request->string('ym')->toString();
         $deny = $this->denyProjectNotArchived($account, $ym);
@@ -760,9 +762,12 @@ class ExportController extends ApiController
 
     public function dashboard(Request $request)
     {
-        $account = $this->requireAccount($request);
+        $account = $this->requirePerm($request, 'export');
         if ($account instanceof JsonResponse) return $account;
-        $ym = $request->input('ym', now()->format('Y-m')); $query = DB::table('payroll_results')->where('year_month', $ym);
+        $ym = $request->input('ym', now()->format('Y-m'));
+        // 与员工工资表导出同一口径：项目账号须等本月薪资核定（归档）后才能查看导出驾驶舱
+        if ($deny = $this->denyProjectNotArchived($account, $ym)) return $deny;
+        $query = DB::table('payroll_results')->where('year_month', $ym);
         if ($this->isProjectScope($account)) {
             $query->where('project_name', $account->project_name)->where('is_manager_row', false)->where('is_hq_row', false);
         } else {
@@ -791,7 +796,7 @@ class ExportController extends ApiController
      */
     public function attendance(Request $request, \App\Services\AttendanceExportService $service)
     {
-        $account = $this->requireAccount($request);
+        $account = $this->requirePerm($request, 'export');
         if ($account instanceof JsonResponse) return $account;
         $ym = $request->string('ym')->toString();
         if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $ym)) {
@@ -906,7 +911,7 @@ class ExportController extends ApiController
     /** 案场人员数据包（仅总部）：案场人员工资表 + 案场人员汇总 两个 Sheet（版式同管理人员汇总） */
     public function caseStaff(Request $request)
     {
-        $account = $this->requireAccount($request);
+        $account = $this->requirePerm($request, 'export');
         if ($account instanceof JsonResponse) return $account;
         if ($this->isProjectScope($account)) {
             return response()->json(['ok' => false, 'error' => '全部案场人员工资表仅总部可导出'], 403);
@@ -925,11 +930,13 @@ class ExportController extends ApiController
     /** 分项目案场人员工资表导出：选项目 → 该项目案场人员单独一张 Excel（总部可任选；项目账号限本项目） */
     public function projectCaseStaff(Request $request)
     {
-        $account = $this->requireAccount($request);
+        $account = $this->requirePerm($request, 'export');
         if ($account instanceof JsonResponse) return $account;
         $ym = $request->string('ym')->toString();
         $project = $this->isProjectScope($account) ? (string) $account->project_name : $request->string('project')->toString();
         if ($project === '') return response()->json(['ok' => false, 'error' => '请选择项目'], 422);
+        // 与员工工资表导出同一口径：项目账号须等本月薪资核定（归档）后才能导出案场人员表
+        if ($deny = $this->denyProjectNotArchived($account, $ym)) return $deny;
         $rows = DB::table('payroll_results')->where('year_month', $ym)
             ->where('project_name', $project)
             ->where('is_case_row', true)->where('is_hq_row', false)
@@ -943,7 +950,7 @@ class ExportController extends ApiController
     /** 管理人员工资表导出（仅总部）：选月份 → 所有项目管理人员一张 Excel，含项目列 */
     public function managers(Request $request)
     {
-        $account = $this->requireAccount($request);
+        $account = $this->requirePerm($request, 'export');
         if ($account instanceof JsonResponse) return $account;
         if ($this->isProjectScope($account)) {
             return response()->json(['ok' => false, 'error' => '管理人员工资表仅总部可导出'], 403);
@@ -961,7 +968,7 @@ class ExportController extends ApiController
     /** 总部人员数据包（仅总部）：总部人员工资表 + 总部人员汇总 两个 Sheet（版式同管理人员汇总） */
     public function hqStaff(Request $request)
     {
-        $account = $this->requireAccount($request);
+        $account = $this->requirePerm($request, 'export');
         if ($account instanceof JsonResponse) return $account;
         if ($this->isProjectScope($account)) {
             return response()->json(['ok' => false, 'error' => '总部人员工资表仅总部可导出'], 403);
@@ -979,7 +986,7 @@ class ExportController extends ApiController
     /** 分项目管理人员工资表导出（仅总部）：选项目 → 该项目管理人员单独一张 Excel */
     public function projectManagers(Request $request)
     {
-        $account = $this->requireAccount($request);
+        $account = $this->requirePerm($request, 'export');
         if ($account instanceof JsonResponse) return $account;
         if ($this->isProjectScope($account)) {
             return response()->json(['ok' => false, 'error' => '管理人员工资表仅总部可导出'], 403);
@@ -1003,7 +1010,7 @@ class ExportController extends ApiController
      */
     public function managersBundle(Request $request)
     {
-        $account = $this->requireAccount($request);
+        $account = $this->requirePerm($request, 'export');
         if ($account instanceof JsonResponse) return $account;
         if ($this->isProjectScope($account)) {
             return response()->json(['ok' => false, 'error' => '管理人员工资表仅总部可导出'], 403);

@@ -61,9 +61,7 @@ async function loadAllProducts() {
       if (!activeKeyword.value) filteredProducts.value = items.slice()
       if (items.length >= total) break
     }
-    console.log('[Customs] loadAllProducts done:', { total, loaded: items.length, pages: Math.ceil(total / PAGE_SIZE), ended: emptyPage ? 'empty page' : 'collected all' })
   } catch (e) {
-    console.warn('商品库加载失败', e)
     toast(items.length ? `商品库仅加载了 ${items.length}/${total || '?'} 条，搜索可能不全，请刷新重试` : '商品库加载失败：下拉暂无可选商品，请刷新重试', false)
   }
 }

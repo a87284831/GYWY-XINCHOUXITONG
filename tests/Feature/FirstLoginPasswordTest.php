@@ -30,7 +30,7 @@ class FirstLoginPasswordTest extends TestCase
         ]);
         $this->adminId = DB::table('payroll_accounts')->insertGetId([
             'legacy_id' => 1, 'username' => 'admin', 'name' => '管理员', 'role' => 'admin',
-            'password_hash' => hash('sha256', 'gwxy_Admin12345'), 'data' => '{}',
+            'password_hash' => \Illuminate\Support\Facades\Hash::make('Admin12345'), 'data' => '{}',
             'enabled' => true, 'created_at' => now(), 'updated_at' => now(),
         ]);
         $this->adminToken = str_repeat('a', 64);

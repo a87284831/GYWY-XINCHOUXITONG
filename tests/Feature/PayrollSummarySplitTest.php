@@ -45,7 +45,7 @@ class PayrollSummarySplitTest extends TestCase
         ]);
         DB::table('payroll_roles')->insert([
             ['role_key' => 'project', 'name' => '项目人力', 'scope' => 'project',
-             'permissions' => null, 'data' => null, 'created_at' => now(), 'updated_at' => now()],
+             'permissions' => json_encode(['payroll']), 'data' => null, 'created_at' => now(), 'updated_at' => now()],
         ]);
 
         $this->row('员工甲', 1000, 900, false, false);

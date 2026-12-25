@@ -341,7 +341,7 @@ class PayrollController extends ApiController
 
     public function payroll(Request $request): JsonResponse
     {
-        $account = $this->requireAccount($request);
+        $account = $this->requirePerm($request, 'payroll');
         if ($account instanceof JsonResponse) {
             return $account;
         }
@@ -422,7 +422,7 @@ class PayrollController extends ApiController
      */
     public function adjustLogs(Request $request): JsonResponse
     {
-        $account = $this->requireAccount($request);
+        $account = $this->requirePerm($request, 'payroll');
         if ($account instanceof JsonResponse) {
             return $account;
         }
@@ -528,7 +528,7 @@ class PayrollController extends ApiController
      */
     public function exportAdjustLogs(Request $request): StreamedResponse|JsonResponse
     {
-        $account = $this->requireAccount($request);
+        $account = $this->requirePerm($request, 'payroll');
         if ($account instanceof JsonResponse) return $account;
         if ($account->role !== 'admin') {
             return response()->json(['ok' => false, 'error' => '仅总部管理员可导出微调日志'], 403);
@@ -677,7 +677,7 @@ class PayrollController extends ApiController
 
     public function summary(Request $request): JsonResponse
     {
-        $account = $this->requireAccount($request);
+        $account = $this->requirePerm($request, 'payroll');
         if ($account instanceof JsonResponse) {
             return $account;
         }
@@ -768,7 +768,7 @@ class PayrollController extends ApiController
     /** GET /api/payroll/archive-status?ym=2026-10：导出前只读查询归档状态。 */
     public function archiveStatus(Request $request): JsonResponse
     {
-        $account = $this->requireAccount($request);
+        $account = $this->requirePerm($request, 'payroll');
         if ($account instanceof JsonResponse) return $account;
         $ym = $request->string('ym')->toString();
         if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $ym)) {

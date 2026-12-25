@@ -17,7 +17,7 @@
         <h3>{{ isAdmin ? '员工核算操作' : '核算操作' }}</h3>
         <template v-if="isAdmin">
           <div class="row">
-            <button class="btn primary" @click="doCalc">开始核算（覆盖旧数据）</button>
+            <button class="btn primary" :disabled="calcBusy" @click="doCalc">{{ calcBusy ? '核算中…' : '开始核算（覆盖旧数据）' }}</button>
             <div class="proj-picker">
               <button class="proj-picker-btn" @click.stop="projPanelOpen = !projPanelOpen">
                 核算项目<span class="cnt">{{ calcSelCount }}/{{ projChecks.length }}</span>
@@ -247,7 +247,7 @@
       <div class="card">
         <h3>{{ TP_META[tp].title }}</h3>
         <div class="row">
-          <button class="btn primary" @click="doCalcType(tp)">{{ TP_META[tp].calcBtn }}（覆盖旧数据）</button>
+          <button class="btn primary" :disabled="calcBusy" @click="doCalcType(tp)">{{ calcBusy ? '核算中…' : TP_META[tp].calcBtn + '（覆盖旧数据）' }}</button>
           <button class="btn" @click="exportType(tp)">{{ TP_META[tp].exportBtn }}</button>
           <button
             v-if="(tp === 'mgr' || tp === 'hq') && isQuarterEndMonth(ui.month)"
@@ -1046,10 +1046,14 @@ function escHtml(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n/g, '<br>')
 }
 
+// 核算防连点：请求进行中按钮禁用并显示"核算中…"，避免误触第二次被锁拦截后误以为故障
+const calcBusy = ref(false)
+
 async function doCalc() {
   const targets = calcProjects.value.filter((p) => projChecks.value.includes(p))
   if (!targets.length) return toast('请至少选择一个项目', false)
   if (!confirm(`确认核算 ${ui.month}：${targets.length} 个项目？同月重复核算将自动覆盖旧数据。`)) return
+  calcBusy.value = true
   try {
     const r = await calcWithLockGuard((force) => api('/api/payroll/calc', {
       body: { ym: ui.month, projects: targets, force },
@@ -1057,7 +1061,7 @@ async function doCalc() {
     if (r.__cancelled) return
     calcNotice.value = buildCalcNotice({
       title: `${ui.month} 员工核算完成`,
-      count: r.count, skipped: r.skipped, missing: r.missing, warnings: r.warnings,
+      count: r.count, skipped: r.skipped, missing: r.missing, warnings: r.warnings, removed: r.removed,
     })
     calcMsg.value = ''
     // 核算完成后强制对齐：上方只选一个项目时，下方筛选直接显示该项目
@@ -1067,6 +1071,8 @@ async function doCalc() {
   } catch (e) {
     calcNotice.value = null
     calcMsg.value = `<div class="msg err">${escHtml(e.message)}</div>`
+  } finally {
+    calcBusy.value = false
   }
 }
 
@@ -1172,12 +1178,13 @@ async function doCalcType(tp) {
   const label = TP_META[tp].calcBtn
   const scope = tp === 'mgr' ? '（所有项目管理人员）' : tp === 'case' ? '（所有项目案场人员）' : '（物业总部所有人员）'
   if (!confirm(`确认核算 ${ui.month} ${label}${scope}？同月重复核算将覆盖旧数据。`)) return
+  calcBusy.value = true
   try {
     const r = await calcWithLockGuard((force) => api(TP_META[tp].calcApi, { body: { ym: ui.month, force } }))
     if (r.__cancelled) return
     typeNotice[tp] = buildCalcNotice({
       title: `${ui.month} ${TP_META[tp].noun}核算完成`,
-      count: r.count, skipped: r.skipped, missing: r.missing, warnings: r.warnings,
+      count: r.count, skipped: r.skipped, missing: r.missing, warnings: r.warnings, removed: r.removed,
     })
     typeErr[tp] = ''
     loadType(tp)
@@ -1185,6 +1192,8 @@ async function doCalcType(tp) {
   } catch (e) {
     typeNotice[tp] = null
     typeErr[tp] = e.message
+  } finally {
+    calcBusy.value = false
   }
 }
 

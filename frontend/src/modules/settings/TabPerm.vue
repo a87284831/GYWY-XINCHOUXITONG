@@ -266,7 +266,7 @@ async function loadUsersList() {
     const counts = {}
     data.users.forEach((u) => { counts[u.role] = (counts[u.role] || 0) + 1 })
     roleCounts.value = counts
-  } catch (e) { console.error(e) }
+  } catch (e) { /* 角色人数统计失败不影响权限配置主流程 */ }
 }
 
 async function userToggleStatus(id, enabled) {

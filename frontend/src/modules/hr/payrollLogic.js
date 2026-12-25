@@ -240,8 +240,17 @@ export function groupNotices(missing, warnings) {
  * 头部标题 + 核算人数 + 分级明细（danger/info）+ 跳过名单。
  * kind：danger 非空为 'warn'（需处理后重新核算），否则 'ok'。
  */
-export function buildCalcNotice({ title, count = 0, skipped = [], missing = [], warnings = [] }) {
+export function buildCalcNotice({ title, count = 0, skipped = [], missing = [], warnings = [], removed = [] }) {
   const { danger, info } = groupNotices(missing, warnings)
+  // 工资行被移除的人（调项目/离职/无考勤）置顶提醒：不提示的话，调项目后重算原项目会静默丢行、易漏发
+  const removedList = Array.isArray(removed) ? removed : []
+  if (removedList.length) {
+    const names = removedList.map((r) => `${r.name}（${r.project}）`).join('、')
+    info.unshift({
+      level: 'info', name: '工资行移除提醒', project: '',
+      reason: `本次重算移除了 ${removedList.length} 人的原工资行：${names}。若这些人已调出，请记得核算其调入项目，避免漏发。`,
+    })
+  }
   return {
     title,
     count: count || 0,

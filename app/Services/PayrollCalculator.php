@@ -459,9 +459,11 @@ class PayrollCalculator
         // 统一按 项目→部门→岗位→姓名 排序后落库，列表与导出顺序一致
         $rows = self::orderRows($rows);
         $rulesHash = $this->rulesHash();
+        $staffIds = $staff->pluck('legacy_id')->all();
+        $removed  = []; // 本次重算被移除工资行的人（调项目/离职/无考勤），返回给前端提示防漏发
 
-        $preserved = $this->withCalcLock($ym, function () use ($ym, $projects, $rows, $category, $isManager, $isCase, $isHq, $rulesHash) {
-            return DB::transaction(function () use ($ym, $projects, $rows, $category, $isManager, $isCase, $isHq, $rulesHash) {
+        $preserved = $this->withCalcLock($ym, function () use ($ym, $projects, $rows, $category, $isManager, $isCase, $isHq, $rulesHash, $staffIds, &$removed) {
+            return DB::transaction(function () use ($ym, $projects, $rows, $category, $isManager, $isCase, $isHq, $rulesHash, $staffIds, &$removed) {
                 $delQ = DB::table('payroll_results')->where('year_month', $ym);
                 if ($category === 'staff') {
                     // 仅项目表行；管理人员行/案场人员行/总部行不受项目核算影响
@@ -474,6 +476,29 @@ class PayrollCalculator
                 } else {
                     $delQ->where('is_hq_row', true);
                 }
+
+                // 调项目残留清理：本次要核算的人，在同月其他项目下还留着旧工资行。
+                // 不清理则插入时撞 (year_month, staff_legacy_id) 唯一键，整批 500。
+                // 已归档残留绝不动：抛出中文业务错误，提示先解锁原项目归档。
+                if ($category === 'staff' && $staffIds) {
+                    $residual = DB::table('payroll_results')->where('year_month', $ym)
+                        ->where('is_manager_row', false)->where('is_case_row', false)->where('is_hq_row', false)
+                        ->whereIn('staff_legacy_id', $staffIds)
+                        ->whereNotIn('project_name', $projects)->get();
+                    $lockedResidual = $residual->where('archived', true);
+                    if ($lockedResidual->isNotEmpty()) {
+                        $names = $lockedResidual->map(fn ($r) => (($this->jsonValue($r->row_data)['name'] ?? $r->staff_legacy_id)
+                            . '（原项目 ' . $r->project_name . '）'))->implode('、');
+                        throw new RuntimeException('以下人员已调入本次核算项目，但其原项目工资已归档锁定：'
+                            . $names . '。请先解锁原项目归档后再核算。');
+                    }
+                    if ($residual->isNotEmpty()) {
+                        DB::table('payroll_results')->whereIn('id', $residual->pluck('id'))->delete();
+                    }
+                }
+
+                // 记录本次将删除的行，供"工资行被移除人员"提示（调项目后重算原项目会丢行，不提示易漏发）
+                $beforeRows = (clone $delQ)->get(['staff_legacy_id', 'project_name', 'row_data', 'archived']);
 
                 // 归档保全：先快照归档行；重算后未被重新核算的人原样回插，归档标记不再静默丢失
                 $archivedRows = (clone $delQ)->where('archived', true)->get();
@@ -514,11 +539,24 @@ class PayrollCalculator
                     $preserved += (clone $delQ)->whereIn('staff_legacy_id', $reMarkIds)
                         ->update(['archived' => true, 'updated_at' => now()]);
                 }
+                // 被移除 = 删除前有行、本次未重新插入、且不是被归档回插的人
+                $restoredIds = [];
+                foreach ($archivedRows as $ar) {
+                    if (!in_array($ar->staff_legacy_id, $insertedIds, true)) $restoredIds[] = $ar->staff_legacy_id;
+                }
+                foreach ($beforeRows as $b) {
+                    if (in_array($b->staff_legacy_id, $insertedIds, true)) continue;
+                    if (in_array($b->staff_legacy_id, $restoredIds, true)) continue;
+                    $removed[] = [
+                        'name' => (string) (($this->jsonValue($b->row_data)['name'] ?? '') ?: $b->staff_legacy_id),
+                        'project' => (string) $b->project_name,
+                    ];
+                }
                 return $preserved;
             });
         });
 
-        return ['count' => count($rows), 'skipped' => [], 'preserved_archived' => $preserved, 'missing' => $missing, 'warnings' => $warnings];
+        return ['count' => count($rows), 'skipped' => [], 'preserved_archived' => $preserved, 'missing' => $missing, 'warnings' => $warnings, 'removed' => $removed];
     }
 
     /**
@@ -1250,8 +1288,9 @@ class PayrollCalculator
         $lateEarlyEnabled = $this->rules->flag('deduction_rules.late_early.enabled', true);
         $lateEarlyPer = $this->rules->num('deduction_rules.late_early.per_time', 10);
         // 迟到早退扣款一律以系统设置金额为准（不再取考勤表手填扣款列的较大值）
+        // 次数夹 0：负数统计同样不能产生"负扣款"
         $lateD = $lateEarlyEnabled
-            ? round(((float)($stats['late'] ?? 0) + (float)($stats['early'] ?? 0)) * $lateEarlyPer, 2)
+            ? round((max(0.0, (float)($stats['late'] ?? 0)) + max(0.0, (float)($stats['early'] ?? 0))) * $lateEarlyPer, 2)
             : 0.0;
         $uniformD  = round((float)($att['uniform_deduct'] ?? 0), 2);
 
@@ -1360,7 +1399,8 @@ class PayrollCalculator
             'cum_tax' => round($cumTax, 2), 'paid_before' => round($taxBefore, 2),
             'withhold' => $tax, 'actual_tax' => $tax, 'tax_diff' => 0,
             'net' => $net, 'remark' => (string)($att['remark'] ?? ''),
-            'bank_card' => $data['bank_card'] ?? '', 'overrides' => [],
+            // bank_card 不再写入工资行：发薪/报表均取人员档案，行内冗余只会放大敏感数据暴露面
+            'overrides' => [],
             'perf_detail' => $perfDetail,
         ], $__cfResult);
         // 季度绩效法专用键：仅季度型人员写入（月度/分期兑现人员 row_data 保持原样）
@@ -1963,7 +2003,9 @@ class PayrollCalculator
      */
     public static function missPunchAmount(int $missCount, float $first3 = 30.0, float $after3 = 50.0): float
     {
-        return min($missCount, 3) * $first3 + max(0, $missCount - 3) * $after3;
+        // 负数按 0：考勤表若被填成负数，扣款不能变"加钱"
+        $n = max(0, $missCount);
+        return min($n, 3) * $first3 + max(0, $n - 3) * $after3;
     }
 
     private function jsonValue($v): ?array

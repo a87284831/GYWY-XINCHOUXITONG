@@ -12,7 +12,7 @@ class ReportController extends ApiController
 {
     public function dashboard(Request $request): JsonResponse
     {
-        $account = $this->requireAccount($request); if ($account instanceof JsonResponse) return $account;
+        $account = $this->requirePerm($request, 'hr_report'); if ($account instanceof JsonResponse) return $account;
         $year = (int) $request->input('year', now()->year); $ym = $request->input('ym') ?: sprintf('%04d-12', $year);
         $project = $this->reportProject($request, $account); $category = $this->reportCategory($request);
         $records = $this->scopedResultRecords($account, $ym, $project, $category);
@@ -94,7 +94,7 @@ class ReportController extends ApiController
     /** 人力资源报表：KPI6 + 人员结构/趋势/年龄/司龄/学历/籍贯/入离职/成本/状态分布 */
     public function hrReport(Request $request): JsonResponse
     {
-        $account = $this->requireAccount($request); if ($account instanceof JsonResponse) return $account;
+        $account = $this->requirePerm($request, 'hr_report'); if ($account instanceof JsonResponse) return $account;
         $year = (int) $request->input('year', now()->year);
         $ym = (string) $request->input('ym');
         $annual = (bool) $request->input('annual', false);
@@ -410,7 +410,7 @@ class ReportController extends ApiController
     /** 薪酬报表：12 KPI（当月类带环比、累计类带累计）+ 趋势/构成/五险一金个税/预算执行/绩效工资分布 */
     public function salaryReport(Request $request): JsonResponse
     {
-        $account = $this->requireAccount($request); if ($account instanceof JsonResponse) return $account;
+        $account = $this->requirePerm($request, 'salary_report'); if ($account instanceof JsonResponse) return $account;
         $ym = (string) $request->input('ym');
         if (!preg_match('/^\d{4}-\d{2}$/', $ym)) $ym = date('Y-m');
         $year = (int) substr($ym, 0, 4);
@@ -560,7 +560,7 @@ class ReportController extends ApiController
     /** 考勤报表：出勤率汇总/异常统计/异常趋势/项目对比/Top10/符号构成 */
     public function attendanceReport(Request $request): JsonResponse
     {
-        $account = $this->requireAccount($request); if ($account instanceof JsonResponse) return $account;
+        $account = $this->requirePerm($request, 'attendance_report'); if ($account instanceof JsonResponse) return $account;
         $ym = (string) $request->input('ym');
         if (!preg_match('/^\d{4}-\d{2}$/', $ym)) $ym = date('Y-m');
         $project = $this->reportProject($request, $account); $category = $this->reportCategory($request);
@@ -686,7 +686,7 @@ class ReportController extends ApiController
 
     public function staffExport(Request $request)
     {
-        $account = $this->requireAccount($request); if ($account instanceof JsonResponse) return $account;
+        $account = $this->requirePerm($request, 'staff'); if ($account instanceof JsonResponse) return $account;
         $includeDeleted = filter_var($request->input('include_deleted', false), FILTER_VALIDATE_BOOLEAN);
         $project = $this->reportProject($request, $account);
         $category = $this->reportCategory($request);

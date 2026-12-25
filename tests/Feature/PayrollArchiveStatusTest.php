@@ -41,7 +41,7 @@ class PayrollArchiveStatusTest extends TestCase
         ]);
         DB::table('payroll_roles')->insert([
             ['role_key' => 'project', 'name' => '项目人力', 'scope' => 'project',
-             'permissions' => null, 'data' => null, 'created_at' => now(), 'updated_at' => now()],
+             'permissions' => json_encode(['payroll']), 'data' => null, 'created_at' => now(), 'updated_at' => now()],
         ]);
         $this->insertRow('甲项目', false);
         $this->insertRow('乙项目', false);

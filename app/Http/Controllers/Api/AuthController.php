@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 
@@ -15,31 +16,27 @@ class AuthController extends ApiController
             'username' => ['required', 'string', 'max:80'],
             'password' => ['required', 'string', 'max:200'],
         ]);
+        // 连续失败锁定：同一账号错 5 次锁 15 分钟（此前无限流无锁定，可被字典爆破）
+        $failKey = 'login_fail:' . $credentials['username'];
+        if ((int) Cache::get($failKey, 0) >= 5) {
+            $this->purchaseLog(0, $credentials['username'], '-', '登录锁定', '连续失败次数过多，临时锁定 15 分钟');
+            return response()->json(['ok' => false, 'error' => '失败次数过多，账号已临时锁定，请 15 分钟后再试'], 429);
+        }
+
         $account = DB::table('payroll_accounts')->where('username', $credentials['username'])->first();
-        
+
         if (!$account) {
+            $this->recordLoginFail($failKey);
             $this->purchaseLog(0, $credentials['username'], '-', '登录失败', '账号或密码错误');
             return response()->json(['ok' => false, 'error' => '用户名或密码错误'], 400);
         }
 
-        // 密码验证：支持旧版 SHA-256 和新版 bcrypt 两种格式
-        $passwordValid = false;
-        $needsRehash = false;
+        // 只认 bcrypt：生产已无无盐 SHA-256 账号（2026-12 终检盘点为 0），旧兼容分支移除
         $storedHash = (string) $account->password_hash;
-
-        if (str_starts_with($storedHash, '$2y$') || str_starts_with($storedHash, '$2b$')) {
-            // bcrypt 格式：使用 password_verify
-            $passwordValid = Hash::check($credentials['password'], $storedHash);
-        } else {
-            // 旧版 SHA-256 格式（64位十六进制）
-            $expected = hash('sha256', 'gwxy_' . $credentials['password']);
-            $passwordValid = hash_equals($storedHash, $expected);
-            if ($passwordValid) {
-                $needsRehash = true; // 登录成功后需要迁移到 bcrypt
-            }
-        }
+        $passwordValid = Hash::check($credentials['password'], $storedHash);
 
         if (!$passwordValid) {
+            $this->recordLoginFail($failKey);
             $this->purchaseLog(0, $credentials['username'], '-', '登录失败', '账号或密码错误');
             return response()->json(['ok' => false, 'error' => '用户名或密码错误'], 400);
         }
@@ -61,16 +58,10 @@ class AuthController extends ApiController
         }
 
         // 如果使用的是旧版哈希，登录成功后迁移到 bcrypt
-        if ($needsRehash) {
-            $newHash = Hash::make($credentials['password']);
-            DB::table('payroll_accounts')
-                ->where('id', $account->id)
-                ->update(['password_hash' => $newHash, 'updated_at' => now()]);
-        }
-
         $role = DB::table('payroll_roles')->where('role_key', $account->role)->first();
         $projects = DB::table('payroll_projects')->where('status', '启用')->pluck('name')->values()->all();
         $accData = json_decode((string) ($account->data ?? ''), true) ?: [];
+        Cache::forget($failKey); // 登录成功清除失败计数
         $token = $this->tokenFor($account);
         $this->purchaseLog((int) $account->id, $account->username, (string) $account->role, '登录', '登录成功（' . ($account->name ?: $account->username) . '）');
         return response()->json([
@@ -126,16 +117,9 @@ class AuthController extends ApiController
             return response()->json(['ok' => false, 'error' => '账号不存在'], 404);
         }
 
-        // 验证旧密码（支持旧版和新版格式）
+        // 验证旧密码（仅 bcrypt，与登录口径一致）
         $storedHash = (string) $account->password_hash;
-        $oldPasswordValid = false;
-
-        if (str_starts_with($storedHash, '$2y$') || str_starts_with($storedHash, '$2b$')) {
-            $oldPasswordValid = Hash::check($request->input('old_password'), $storedHash);
-        } else {
-            $expected = hash('sha256', 'gwxy_' . $request->input('old_password'));
-            $oldPasswordValid = hash_equals($storedHash, $expected);
-        }
+        $oldPasswordValid = Hash::check($request->input('old_password'), $storedHash);
 
         if (!$oldPasswordValid) {
             return response()->json(['ok' => false, 'error' => '原密码错误'], 400);
@@ -150,6 +134,12 @@ class AuthController extends ApiController
             ->update(['password_hash' => $newHash, 'data' => json_encode($accData, JSON_UNESCAPED_UNICODE), 'updated_at' => now()]);
 
         return response()->json(['ok' => true, 'message' => '密码已修改']);
+    }
+
+    /** 记录一次登录失败：计数 + 15 分钟滚动窗口（达到 5 次即锁定，见 login 开头检查） */
+    private function recordLoginFail(string $key): void
+    {
+        Cache::put($key, (int) Cache::get($key, 0) + 1, now()->addMinutes(15));
     }
 
     /**

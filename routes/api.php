@@ -29,8 +29,8 @@ use App\Http\Controllers\Api\ParkingController;
 
 use Illuminate\Support\Facades\Route;
 
-Route::post('/login', [AuthController::class, 'login']);
-Route::get('/payslip/query', [PayslipController::class, 'query']);
+Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
+Route::get('/payslip/query', [PayslipController::class, 'query'])->middleware('throttle:5,1');
 
 // 停车场登记（公开，凭门入口 token 访问）
 Route::get('/parking/entry', [ParkingController::class, 'entry']);

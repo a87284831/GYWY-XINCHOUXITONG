@@ -49,6 +49,12 @@ class CalcRules
         return preg_replace_callback(self::$formulaCnPattern, fn($m) => $map[$m[1]], $expr);
     }
 
+    /** 公式内置变量英文键集合（保存前试算、后续前后端词表下发共用） */
+    public static function vars(): array
+    {
+        return array_keys(self::FORMULA_VAR_CN);
+    }
+
     public function __construct()
     {
         $snap = DB::table('legacy_json_snapshots')->where('file_name', 'calc_rules.json')->first();

@@ -389,7 +389,7 @@ class StoredAttendanceAnchorTest extends TestCase
     {
         $days = $this->seedUploadStaff();
         $path = $this->makeWorkbook([['name' => '上传甲', 'days' => $days, 'stats' => [
-            '应出勤(手填)' => 22, '实际出勤(天)' => 25,
+            '应出勤(手填)' => 22, '实际出勤(天)' => 21,
         ]]]);
         try {
             $resp = $this->upload($path, ['dry_run' => 1]);
@@ -399,7 +399,7 @@ class StoredAttendanceAnchorTest extends TestCase
         $resp->assertStatus(400);
         $msg = $resp->json('error');
         $this->assertStringContainsString('第5行 上传甲', $msg);
-        $this->assertStringContainsString('实际出勤列填 25，按符号统计为 22', $msg);
+        $this->assertStringContainsString('实际出勤列填 21，按符号统计为 22', $msg);
         $this->assertStringContainsString('请核对格子符号', $msg);
         $this->assertStringContainsString('att.xlsx', $msg);
         $this->assertStringContainsString('项目 ' . self::PROJ, $msg);
@@ -502,7 +502,7 @@ class StoredAttendanceAnchorTest extends TestCase
     {
         $days = $this->seedUploadStaff();
         $path = $this->makeWorkbook([['name' => '上传甲', 'days' => $days, 'stats' => [
-            '应出勤(手填)' => 22, '实际出勤(天)' => 25,
+            '应出勤(手填)' => 22, '实际出勤(天)' => 21,
         ]]]);
         try {
             $resp = $this->upload($path, ['force_stats' => 1, 'dry_run' => 1]);
@@ -511,6 +511,23 @@ class StoredAttendanceAnchorTest extends TestCase
         }
         $resp->assertStatus(200);
         $this->assertNotEmpty($resp->json('warnings'));
+    }
+
+    /** 实际出勤 > 应出勤 = 会按比例放大工资，即使 force_stats 强制上传也必须拒绝 */
+    public function test_upload_rejects_actual_attend_exceeding_required_even_with_force(): void
+    {
+        $days = $this->seedUploadStaff(); // 22 个 √
+        $path = $this->makeWorkbook([['name' => '上传甲', 'days' => $days, 'stats' => [
+            '应出勤(手填)' => 22, '实际出勤(天)' => 25,
+        ]]]);
+        try {
+            $resp = $this->upload($path, ['force_stats' => 1, 'dry_run' => 1]);
+        } finally {
+            @unlink($path);
+        }
+        $resp->assertStatus(400);
+        $this->assertStringContainsString('大于应出勤', (string) $resp->json('error'));
+        $this->assertSame('act_exceeds_req', $resp->json('error_items.0.code'));
     }
 
     public function test_upload_blank_cells_are_stored_as_null(): void

@@ -52,7 +52,7 @@ function handle_fin_accounts_save(): array
         if (!$chk->fetchColumn()) throw new FinanceStop(['ok' => false, 'msg' => '账号不存在'], 404);
         if ($password !== '') {
             $upd = $db->prepare("UPDATE payroll.payroll_accounts SET username=?, name=?, role=?, project_name=?, password_hash=? WHERE id=?");
-            $upd->execute([$username, $name, $role, $projectName, hash('sha256', 'gwxy_' . $password), $id]);
+            $upd->execute([$username, $name, $role, $projectName, password_hash($password, PASSWORD_BCRYPT), $id]);
         } else {
             $upd = $db->prepare("UPDATE payroll.payroll_accounts SET username=?, name=?, role=?, project_name=? WHERE id=?");
             $upd->execute([$username, $name, $role, $projectName, $id]);
@@ -62,7 +62,7 @@ function handle_fin_accounts_save(): array
 
     $ins = $db->prepare("INSERT INTO payroll.payroll_accounts (legacy_id, username, name, role, project_name, password_hash, enabled) VALUES (?,?,?,?,?,?,1)");
     $legacy = time() . random_int(100, 999);
-    $ins->execute([$legacy, $username, $name, $role, $projectName, hash('sha256', 'gwxy_' . $password)]);
+    $ins->execute([$legacy, $username, $name, $role, $projectName, password_hash($password, PASSWORD_BCRYPT)]);
     return ['ok' => true, 'id' => (int) $db->lastInsertId()];
 }
 

@@ -43,7 +43,7 @@ class AttendanceExportRangeTest extends TestCase
 
         DB::table('payroll_roles')->insert([
             ['role_key' => 'project', 'name' => '项目人力', 'scope' => 'project',
-             'permissions' => null, 'data' => null, 'created_at' => now(), 'updated_at' => now()],
+             'permissions' => json_encode(['export', 'attendance', 'payroll']), 'data' => null, 'created_at' => now(), 'updated_at' => now()],
         ]);
         DB::table('payroll_projects')->insert([
             ['name' => '甲项目', 'status' => '启用', 'created_at' => now(), 'updated_at' => now()],

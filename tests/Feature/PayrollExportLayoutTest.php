@@ -176,7 +176,7 @@ class PayrollExportLayoutTest extends TestCase
     {
         DB::table('payroll_roles')->insert([
             'role_key' => 'project', 'name' => '项目人力', 'scope' => 'project',
-            'permissions' => null, 'data' => null, 'created_at' => now(), 'updated_at' => now(),
+            'permissions' => json_encode(['export']), 'data' => null, 'created_at' => now(), 'updated_at' => now(),
         ]);
         $pid = DB::table('payroll_accounts')->insertGetId([
             'legacy_id' => 9002, 'username' => 'proj', 'name' => '项目会计',

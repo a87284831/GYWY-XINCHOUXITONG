@@ -45,7 +45,7 @@ class ReportScopeConsistencyTest extends TestCase
         ]);
         DB::table('payroll_roles')->insert([
             ['role_key' => 'project', 'name' => '项目人力', 'scope' => 'project',
-             'permissions' => null, 'data' => null, 'created_at' => now(), 'updated_at' => now()],
+             'permissions' => json_encode(['hr_report', 'salary_report', 'attendance_report']), 'data' => null, 'created_at' => now(), 'updated_at' => now()],
         ]);
         DB::table('payroll_budgets')->insert([
             'year' => 2026, 'project_name' => '甲项目',

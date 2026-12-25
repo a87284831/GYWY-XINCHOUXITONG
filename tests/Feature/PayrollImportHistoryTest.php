@@ -142,6 +142,70 @@ class PayrollImportHistoryTest extends TestCase
         $this->assertSame(1, DB::table('payroll_results')->where('year_month', '2026-01')->count());
     }
 
+    /** 造一条"正式核算"产生的工资行（无 imported_history 标记） */
+    private function seedOfficialRow(int $staffId, string $ym, float $gross, bool $archived): void
+    {
+        DB::table('payroll_results')->insert([
+            'year_month' => $ym, 'staff_legacy_id' => $staffId, 'project_name' => '测试项目',
+            'row_data' => json_encode(['staff_id' => $staffId, 'name' => '张三', 'project' => '测试项目',
+                'gross' => $gross, 'net' => $gross - 1000, 'actual_tax' => 30, 'soc_total' => 1000], JSON_UNESCAPED_UNICODE),
+            'rules_hash' => 'x', 'archived' => $archived,
+            'is_manager_row' => false, 'is_case_row' => false, 'is_hq_row' => false,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
+    public function test_official_archived_row_is_protected_from_import(): void
+    {
+        $this->seedStaff(1, '张三', '2026-01-01');
+        $this->seedOfficialRow(1, '2026-01', 9999, true); // 正式核算且已归档锁定
+
+        $file = $this->makeUpload(['2026-01' => [$this->rowFor('张三', 5100, 1080, 30, 3990)]]);
+        $resp = $this->post('/api/payroll/import-history', ['file' => $file], ['X-Token' => $this->token]);
+        $resp->assertOk()->assertJsonPath('updated', 0)->assertJsonPath('inserted', 0);
+
+        $rec = DB::table('payroll_results')->where('year_month', '2026-01')->first();
+        $d = json_decode($rec->row_data, true);
+        $this->assertEquals(9999, $d['gross'], '已归档的正式工资绝不允许被历史导入覆盖');
+        $this->assertTrue((bool) $rec->archived);
+        $this->assertSame(0, DB::table('payroll_adjust_logs')->count(), '被拒绝的覆盖不应产生审计日志');
+    }
+
+    public function test_overwrite_archived_requires_flag_and_writes_audit(): void
+    {
+        $this->seedStaff(1, '张三', '2026-01-01');
+        $this->seedOfficialRow(1, '2026-01', 9999, true);
+
+        $file = $this->makeUpload(['2026-01' => [$this->rowFor('张三', 5100, 1080, 30, 3990)]]);
+        $resp = $this->post('/api/payroll/import-history',
+            ['file' => $file, 'overwrite_archived' => '1'], ['X-Token' => $this->token]);
+        $resp->assertOk()->assertJsonPath('updated', 1);
+
+        $rec = DB::table('payroll_results')->where('year_month', '2026-01')->first();
+        $d = json_decode($rec->row_data, true);
+        $this->assertEquals(5100, $d['gross']);
+        $this->assertTrue((bool) $rec->archived, '覆盖后保持原归档状态');
+
+        $log = DB::table('payroll_adjust_logs')->first();
+        $this->assertNotNull($log, '覆盖已归档行必须留审计');
+        $this->assertStringContainsString('历史工资导入覆盖', $log->reason);
+        $this->assertEquals(9999, json_decode($log->row_before, true)['gross']);
+        $this->assertEquals(5100, json_decode($log->row_after, true)['gross']);
+    }
+
+    public function test_unarchived_official_row_import_keeps_unarchived(): void
+    {
+        $this->seedStaff(1, '张三', '2026-01-01');
+        $this->seedOfficialRow(1, '2026-01', 9999, false); // 正式核算但未归档
+
+        $file = $this->makeUpload(['2026-01' => [$this->rowFor('张三', 5100, 1080, 30, 3990)]]);
+        $resp = $this->post('/api/payroll/import-history', ['file' => $file], ['X-Token' => $this->token]);
+        $resp->assertOk()->assertJsonPath('updated', 1);
+
+        $rec = DB::table('payroll_results')->where('year_month', '2026-01')->first();
+        $this->assertFalse((bool) $rec->archived, '未归档行被导入覆盖后不应变成"已锁定"');
+    }
+
     public function test_sparse_columns_and_staff_fallback(): void
     {
         $this->seedStaff(1, '张三', '2026-01-01', 4200, 3000);

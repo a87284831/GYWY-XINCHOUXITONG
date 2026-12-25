@@ -13,6 +13,7 @@ class ConfigController extends ApiController
         $rules = $request->input('rules', []);
         if (!is_array($rules)) return response()->json(['ok' => false, 'error' => '规则数据格式错误'], 400);
         if ($error = $this->validatePayRatios($rules)) return $error;
+        if ($error = $this->validateFormulaAndTax($rules)) return $error;
         return $this->saveSnapshot($request, 'calc_rules.json', ['rules' => $rules]);
     }
 
@@ -41,6 +42,47 @@ class ConfigController extends ApiController
                         }
                     }
                 }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 保存前校验公式与税率档：
+     *  - 公式用样例变量试算：写错在保存时就拦下，不留到核算时才整月报错；
+     *  - 税率档阈值递增、税率 0~1、速算扣除数非负：档位乱序会让 taxAmount 命中错误的档，静默算错个税。
+     */
+    private function validateFormulaAndTax(array $rules): ?JsonResponse
+    {
+        $brackets = $rules['tax']['brackets'] ?? null;
+        if (is_array($brackets) && $brackets) {
+            $prev = -1.0; $i = 0;
+            foreach ($brackets as $br) {
+                $i++;
+                $limit = (float) ($br[0] ?? 0); $rate = (float) ($br[1] ?? 0); $quick = (float) ($br[2] ?? 0);
+                if ($limit <= 0) return response()->json(['ok' => false, 'error' => "第 {$i} 档税率阈值必须大于 0"], 400);
+                if ($limit <= $prev) return response()->json(['ok' => false, 'error' => "税率档阈值必须递增，第 {$i} 档顺序有误（乱序会按错误的档计税）"], 400);
+                if ($rate < 0 || $rate > 1) return response()->json(['ok' => false, 'error' => "第 {$i} 档税率必须在 0~1 之间"], 400);
+                if ($quick < 0) return response()->json(['ok' => false, 'error' => "第 {$i} 档速算扣除数不能为负"], 400);
+                $prev = $limit;
+            }
+        }
+        // 样例变量：内置变量 + 公式里出现的标识符（含自定义薪酬字段）一律给 100。
+        // 这样只拦"语法错误/非法函数/除零"这类真问题，不会误拦引用自定义字段的合法公式；
+        // 变量名是否真实存在由核算时的严格校验兜底（未定义变量会中止整月并明确提示）。
+        foreach (['gross' => '应发', 'net' => '实发'] as $key => $label) {
+            $expr = trim((string) ($rules['formula'][$key] ?? ''));
+            if ($expr === '') continue;
+            $sample = [];
+            foreach (\App\Services\CalcRules::vars() as $varKey) $sample[$varKey] = 100.0;
+            if (preg_match_all('/[A-Za-z_][A-Za-z0-9_]*|[\x{4e00}-\x{9fff}]+/u', $expr, $m)) {
+                foreach ($m[0] as $tok) $sample[$tok] = $sample[$tok] ?? 100.0;
+            }
+            try {
+                // 用纯计算的 Expr 试算（CalcRules::evaluate 是实例方法且会读库，保存前校验不需要）
+                \App\Services\Expr::evaluate(\App\Services\CalcRules::normalizeFormula($expr), $sample);
+            } catch (\Throwable $e) {
+                return response()->json(['ok' => false, 'error' => "{$label}公式试算失败：{$e->getMessage()}"], 400);
             }
         }
         return null;

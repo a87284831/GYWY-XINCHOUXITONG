@@ -53,7 +53,7 @@ class PayrollWriteController extends ApiController
             }
             $this->saveSnapshot($ym, 'staff', $account->name ?? $account->username);
             $this->logOp($request, '薪资核算', "{$ym} 员工工资核算，项目：" . implode('、', $projects) . "，共 {$result['count']} 人");
-            return response()->json(['ok' => true, 'count' => $result['count'], 'skipped' => $result['skipped'] ?? [], 'missing' => $result['missing'] ?? [], 'warnings' => $result['warnings'] ?? []]);
+            return response()->json(['ok' => true, 'count' => $result['count'], 'skipped' => $result['skipped'] ?? [], 'missing' => $result['missing'] ?? [], 'warnings' => $result['warnings'] ?? [], 'removed' => $result['removed'] ?? []]);
         } catch (\Throwable $e) {
             report($e);
             return response()->json(['ok' => false, 'error' => '核算失败：' . $e->getMessage()], 500);
@@ -82,7 +82,7 @@ class PayrollWriteController extends ApiController
             $result = $calc->calculateManagers($ym);
             $this->saveSnapshot($ym, 'mgr', $account->name ?? $account->username);
             $this->logOp($request, '薪资核算', "{$ym} 管理人员工资核算，共 {$result['count']} 人");
-            return response()->json(['ok' => true, 'count' => $result['count'], 'skipped' => $result['skipped'], 'missing' => $result['missing'] ?? [], 'warnings' => $result['warnings'] ?? []]);
+            return response()->json(['ok' => true, 'count' => $result['count'], 'skipped' => $result['skipped'], 'missing' => $result['missing'] ?? [], 'warnings' => $result['warnings'] ?? [], 'removed' => $result['removed'] ?? []]);
         } catch (\Throwable $e) {
             report($e);
             return response()->json(['ok' => false, 'error' => '管理人员核算失败：' . $e->getMessage()], 500);
@@ -111,7 +111,7 @@ class PayrollWriteController extends ApiController
             $result = $calc->calculateCaseStaff($ym);
             $this->saveSnapshot($ym, 'case', $account->name ?? $account->username);
             $this->logOp($request, '薪资核算', "{$ym} 案场人员工资核算，共 {$result['count']} 人");
-            return response()->json(['ok' => true, 'count' => $result['count'], 'skipped' => $result['skipped'], 'missing' => $result['missing'] ?? [], 'warnings' => $result['warnings'] ?? []]);
+            return response()->json(['ok' => true, 'count' => $result['count'], 'skipped' => $result['skipped'], 'missing' => $result['missing'] ?? [], 'warnings' => $result['warnings'] ?? [], 'removed' => $result['removed'] ?? []]);
         } catch (\Throwable $e) {
             report($e);
             return response()->json(['ok' => false, 'error' => '案场人员核算失败：' . $e->getMessage()], 500);
@@ -140,7 +140,7 @@ class PayrollWriteController extends ApiController
             $result = $calc->calculateHq($ym);
             $this->saveSnapshot($ym, 'hq', $account->name ?? $account->username);
             $this->logOp($request, '薪资核算', "{$ym} 总部人员工资核算，共 {$result['count']} 人");
-            return response()->json(['ok' => true, 'count' => $result['count'], 'skipped' => $result['skipped'], 'missing' => $result['missing'] ?? [], 'warnings' => $result['warnings'] ?? []]);
+            return response()->json(['ok' => true, 'count' => $result['count'], 'skipped' => $result['skipped'], 'missing' => $result['missing'] ?? [], 'warnings' => $result['warnings'] ?? [], 'removed' => $result['removed'] ?? []]);
         } catch (\Throwable $e) {
             report($e);
             return response()->json(['ok' => false, 'error' => '总部人员核算失败：' . $e->getMessage()], 500);
@@ -340,7 +340,7 @@ class PayrollWriteController extends ApiController
      */
     public function adjust(Request $request, PayrollCalculator $calc, CalcRules $rules): JsonResponse
     {
-        $account = $this->requireAccount($request);
+        $account = $this->requirePerm($request, 'payroll');
         if ($account instanceof JsonResponse) return $account;
         $ym = $request->string('ym')->toString();
         $staffId = (int)$request->input('staff_id');
@@ -353,6 +353,9 @@ class PayrollWriteController extends ApiController
         foreach ($changes as $field => $value) {
             if (!in_array($field, $editable, true)) return response()->json(['ok' => false, 'error' => "字段不允许微调：{$field}"], 400);
             if ($field !== 'remark' && !is_numeric($value)) return response()->json(['ok' => false, 'error' => "字段数值无效：{$field}"], 400);
+            if ($field !== 'remark' && abs((float) $value) > 9999999) {
+                return response()->json(['ok' => false, 'error' => "字段金额超出允许范围（±9999999）：{$field}"], 400);
+            }
         }
         if (array_key_exists('req_att', $changes)) {
             $reqVal = (float) $changes['req_att'];
@@ -375,6 +378,13 @@ class PayrollWriteController extends ApiController
         }
         if ($record->archived) return response()->json(['ok' => false, 'error' => '已归档，不能微调'], 400);
         $row = $this->jsonValue($record->row_data) ?: [];
+        // 实际出勤不得大于应出勤（含本次同时微调应出勤的情况）：超额会按 act/req 比例放大基本工资
+        $effReq = array_key_exists('req_att', $changes) ? (float) $changes['req_att'] : (float) ($row['req_att'] ?? 0);
+        $effAct = array_key_exists('act_att', $changes) ? (float) $changes['act_att'] : (float) ($row['act_att'] ?? 0);
+        if ($effAct < 0) return response()->json(['ok' => false, 'error' => '实际出勤不能为负数'], 400);
+        if ($effReq > 0 && $effAct > $effReq) {
+            return response()->json(['ok' => false, 'error' => "实际出勤 {$effAct} 天不能大于应出勤 {$effReq} 天"], 400);
+        }
         // 微调前关键合计快照：与 row_after 同结构，供日志展示「调整前实发 → 调整后实发」
         $rowBeforeSnap = [
             'gross' => isset($row['gross']) ? round((float) $row['gross'], 2) : null,
@@ -471,9 +481,13 @@ class PayrollWriteController extends ApiController
         try {
             // 工资行更新与审计日志必须同生共死：日志失败时回滚工资修改，避免"改了钱但无痕"
             DB::transaction(function () use ($record, $row, $rowBeforeSnap, $staffId, $changeItems, $request, $account, $operator) {
-                DB::table('payroll_results')->where('id', $record->id)->update([
+                $affected = DB::table('payroll_results')->where('id', $record->id)->update([
                     'row_data' => json_encode($row, JSON_UNESCAPED_UNICODE), 'updated_at' => now(),
                 ]);
+                // 0 行 = 该行已被并发重算删除重建，绝不能"假成功"：抛错回滚审计日志并提示刷新
+                if ($affected === 0) {
+                    throw new RuntimeException('该工资行已被重新核算，请刷新后重试（本次微调未保存）');
+                }
 
                 // 微调审计日志（问题4）：只存字段级旧→新与关键合计快照，不存整行，避免表膨胀
                 DB::table('payroll_adjust_logs')->insert([
@@ -670,6 +684,10 @@ class PayrollWriteController extends ApiController
         $stats = ['sheets' => 0, 'inserted' => 0, 'updated' => 0, 'skipped_before_hire' => 0, 'net_floored' => 0, 'errors' => [], 'error_rows' => []];
         $staffCache = []; // "name|project" => staff object 或 false
 
+        // 整个导入一个事务：行级校验错误照常跳过并出错误报告；
+        // 任何系统异常（数据库/解析）都整体回滚，不留"一半人改了、一半人没改"
+        DB::beginTransaction();
+        try {
         foreach ($spreadsheet->getAllSheets() as $sheet) {
             $sheetName = trim($sheet->getTitle());
             $ym = $this->parseSheetMonth($sheetName, $paramYm);
@@ -930,10 +948,46 @@ class PayrollWriteController extends ApiController
                 $existing = DB::table('payroll_results')
                     ->where('year_month', $ym)->where('staff_legacy_id', $staff->legacy_id)->first();
                 if ($existing) {
+                    $before = $this->jsonValue($existing->row_data) ?: [];
+                    // 已归档锁定的"正式核算工资"默认拒绝覆盖：历史导入不能把已核定的发薪数据静默替换掉。
+                    // 但上一次历史导入自己产生的行（imported_history=true）允许重导修正，
+                    // 否则补录历史数据一旦导错就再也无法重导。
+                    $isHistoryRow = !empty($before['imported_history']);
+                    if ((bool) $existing->archived && !$isHistoryRow && !$request->boolean('overwrite_archived')) {
+                        $stats['errors'][] = "{$ym} {$staff->name}（{$staff->project_name}）已归档锁定，历史导入未覆盖";
+                        $stats['error_rows'][] = ['ym' => $ym, 'row' => $row, 'name' => $staff->name,
+                            'project' => $staff->project_name,
+                            'reason' => '该月该行已归档锁定，历史导入不覆盖（如需覆盖请先解锁归档，或显式勾选覆盖已归档）'];
+                        continue;
+                    }
                     DB::table('payroll_results')->where('id', $existing->id)->update([
                         'row_data' => json_encode($rowData, JSON_UNESCAPED_UNICODE),
-                        'archived' => true,
+                        // 保持原归档状态，不再硬置 1（未归档的现行工资被导入覆盖后不应变成"已锁定"）
+                        'archived' => (bool) $existing->archived,
                         'updated_at' => now(),
+                    ]);
+                    // 审计留痕：谁、何时、把哪行从多少改成多少（覆盖已归档行更必须有据可查）
+                    DB::table('payroll_adjust_logs')->insert([
+                        'staff_legacy_id' => $staff->legacy_id,
+                        'staff_name' => (string) $staff->name,
+                        'project_name' => (string) $staff->project_name,
+                        'ym' => $ym,
+                        'changes' => json_encode([
+                            ['field' => 'gross', 'old' => $before['gross'] ?? null, 'new' => $rowData['gross']],
+                            ['field' => 'net', 'old' => $before['net'] ?? null, 'new' => $rowData['net']],
+                        ], JSON_UNESCAPED_UNICODE),
+                        'row_before' => json_encode([
+                            'gross' => $before['gross'] ?? null, 'net' => $before['net'] ?? null,
+                            'actual_tax' => $before['actual_tax'] ?? null, 'soc_total' => $before['soc_total'] ?? null,
+                        ], JSON_UNESCAPED_UNICODE),
+                        'row_after' => json_encode([
+                            'gross' => $rowData['gross'], 'net' => $rowData['net'],
+                            'actual_tax' => $rowData['actual_tax'], 'soc_total' => $rowData['soc_total'],
+                        ], JSON_UNESCAPED_UNICODE),
+                        'reason' => '历史工资导入覆盖' . ((bool) $existing->archived ? '（覆盖已归档行）' : ''),
+                        'operator' => (string) ($account->name ?? $account->username ?? 'admin'),
+                        'operator_role' => (string) ($account->role ?? ''),
+                        'created_at' => now(),
                     ]);
                     $stats['updated']++;
                 } else {
@@ -951,6 +1005,13 @@ class PayrollWriteController extends ApiController
                     $stats['inserted']++;
                 }
             }
+        }
+
+            DB::commit();
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            report($e);
+            return response()->json(['ok' => false, 'error' => '导入失败，已全部回滚，未修改任何数据：' . $e->getMessage()], 500);
         }
 
         // 有错误时生成错误报告 xlsx，供前端下载核对源表
@@ -1029,7 +1090,7 @@ class PayrollWriteController extends ApiController
             elseif ($personType === 'hq') $query->where('is_hq_row', true);
             else $query->where('is_manager_row', false)->where('is_case_row', false)->where('is_hq_row', false);
 
-            $rows = $query->get(['staff_legacy_id', 'project_name', 'row_data', 'archived', 'is_manager_row', 'is_case_row', 'is_hq_row']);
+            $rows = $query->get(['staff_legacy_id', 'project_name', 'row_data', 'archived', 'is_manager_row', 'is_case_row', 'is_hq_row', 'rules_hash']);
             $snapshotData = $rows->map(fn($r) => [
                 'staff_legacy_id' => $r->staff_legacy_id,
                 'project_name' => $r->project_name,
@@ -1038,6 +1099,7 @@ class PayrollWriteController extends ApiController
                 'is_manager_row' => (bool) $r->is_manager_row,
                 'is_case_row' => (bool) $r->is_case_row,
                 'is_hq_row' => (bool) $r->is_hq_row,
+                'rules_hash' => $r->rules_hash,
             ])->toArray();
 
             $grossTotal = 0;
@@ -1125,6 +1187,11 @@ class PayrollWriteController extends ApiController
             elseif ($type === 'case') $delQuery->where('is_case_row', true);
             elseif ($type === 'hq') $delQuery->where('is_hq_row', true);
             else $delQuery->where('is_manager_row', false)->where('is_case_row', false)->where('is_hq_row', false);
+            // 已归档锁定的工资不允许被快照回退静默覆盖（与"归档后禁止重算/微调"同一规矩）
+            if ((clone $delQuery)->where('archived', true)->exists()) {
+                DB::rollBack();
+                return response()->json(['ok' => false, 'error' => '该月存在已归档锁定的工资，回退会覆盖已核定数据。请先解锁归档后再回退。'], 400);
+            }
             $deleted = $delQuery->delete();
 
             // 从快照恢复
@@ -1140,6 +1207,8 @@ class PayrollWriteController extends ApiController
                     'is_manager_row' => $row['is_manager_row'] ? 1 : 0,
                     'is_case_row' => $row['is_case_row'] ? 1 : 0,
                     'is_hq_row' => $row['is_hq_row'] ? 1 : 0,
+                    // 恢复规则指纹：快照里存了就连同恢复，否则追溯"按哪版规则算的"会断链
+                    'rules_hash' => $row['rules_hash'] ?? null,
                     'created_at' => now(),
                     'updated_at' => now(),
                 ]);

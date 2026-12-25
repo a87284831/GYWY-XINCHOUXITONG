@@ -42,7 +42,7 @@ class PayrollAnnualAccessTest extends TestCase
         ]);
         DB::table('payroll_roles')->insert([
             ['role_key' => 'project', 'name' => '项目人力', 'scope' => 'project',
-             'permissions' => null, 'data' => null, 'created_at' => now(), 'updated_at' => now()],
+             'permissions' => json_encode(['payroll']), 'data' => null, 'created_at' => now(), 'updated_at' => now()],
         ]);
         DB::table('payroll_staff')->insert([
             'legacy_id' => 501, 'name' => '经理甲', 'project_name' => '甲项目', 'position' => '经理',

@@ -70,7 +70,7 @@ class PayrollAdjustLogTest extends TestCase
         ]);
         DB::table('payroll_roles')->insert([
             ['role_key' => 'project', 'name' => '项目人力', 'scope' => 'project',
-             'permissions' => null, 'data' => null, 'created_at' => now(), 'updated_at' => now()],
+             'permissions' => json_encode(['payroll']), 'data' => null, 'created_at' => now(), 'updated_at' => now()],
         ]);
         DB::table('payroll_staff')->insert([
             'legacy_id' => 2, 'name' => '正常人', 'project_name' => self::PROJ, 'position' => '测试岗',
@@ -103,6 +103,34 @@ class PayrollAdjustLogTest extends TestCase
         return $this->postJson('/api/payroll/adjust', [
             'ym' => self::YM, 'staff_id' => 2, 'fields' => $fields, 'reason' => $reason,
         ], ['X-Token' => $token ?? $this->adminToken]);
+    }
+
+    /** 实际出勤 > 应出勤 = 按比例放大基本工资，微调必须拒绝 */
+    public function test_adjust_rejects_actual_attend_exceeding_required(): void
+    {
+        $resp = $this->adjust(['act_att' => 100], '超额出勤');
+        $resp->assertStatus(400);
+        $this->assertStringContainsString('不能大于应出勤', (string) $resp->json('error'));
+    }
+
+    /** 金额超 ±9999999 直接拒绝，不能落到 decimal(12,2) 上报 500 */
+    public function test_adjust_rejects_amount_over_limit(): void
+    {
+        $resp = $this->adjust(['reward' => 10000000], '超大金额');
+        $resp->assertStatus(400);
+        $this->assertStringContainsString('超出允许范围', (string) $resp->json('error'));
+    }
+
+    /** 正常范围内的出勤微调不受影响：出勤 20 → 10，基本工资按比例减半 */
+    public function test_adjust_normal_attendance_still_prorates(): void
+    {
+        $before = json_decode((string) DB::table('payroll_results')
+            ->where('year_month', self::YM)->where('staff_legacy_id', 2)->value('row_data'), true);
+        $this->adjust(['act_att' => 10], '正常出勤微调')->assertOk();
+        $after = json_decode((string) DB::table('payroll_results')
+            ->where('year_month', self::YM)->where('staff_legacy_id', 2)->value('row_data'), true);
+        $this->assertEqualsWithDelta(10.0, (float) $after['act_att'], 0.001);
+        $this->assertEqualsWithDelta((float) $before['base_pay'] / 2, (float) $after['base_pay'], 0.01);
     }
 
     public function test_each_adjust_appends_log_with_old_new_reason_and_operator(): void
