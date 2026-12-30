@@ -341,7 +341,7 @@ class TemplateController extends ApiController
         $legendText = implode('  ', $legendParts);
         // 按次符号（缺卡/迟到/早退）可重复填写的说明（如「□□」= 当天 2 次）
         $repeatNote = \App\Services\PayrollCalculator::repeatSymbolNote($symItems);
-        if ($repeatNote !== '') $legendText .= '　｜　' . $repeatNote;
+        if ($repeatNote !== '') $legendText .= '　｜　' . $repeatNote . '（每日格子下拉已内置 2 次/3 次组合，直接从下拉选择）';
         $legendRow = 2;
         $sheet->mergeCells("A{$legendRow}:{$lastLetter}{$legendRow}");
         $sheet->setCellValue("A{$legendRow}", $legendText);
@@ -645,30 +645,48 @@ class TemplateController extends ApiController
         // 与数据首行（$dataStart）保持一致：曾因硬编码 7 漏掉首行人员的下拉框
         $dropStart = $dataStart;
         $dropEnd = max(6 + $formulaRows + 15, $dropStart + 9); // 覆盖人员行并预留增行余量
-        // 合法符号校验（2026-12-30）：由「下拉列表 + 警告」改为「自定义公式 + 禁止」。
-        // 原方案为了让按次符号能重复书写（缺卡「□□」、迟到「迟迟」、早退「早早」）只能设成警告，
-        // 结果是 8 / abc 等任意内容也能填进去。现改为逐字符白名单校验：
-        // 把单元格内容中的合格符号全部替换为空，若剩余为空即合法 → 按次符号重复多少次都放行，非符号库内容一律拒绝。
+        // 符号下拉（2026-12-30 二次调整）：只能从下拉里选，禁止手填。
+        // 下拉项 = 符号库全部符号 + 按次符号（缺卡/迟到/早退等）的 2 次/3 次组合（如「□□」「□□□」「迟迟」「早早早」），
+        // 这样既满足"按天记多次"的业务口径，又不会像自定义公式那样需要手工输入。
         $symbolList = array_values(array_unique(array_filter(
             array_map(fn ($s) => (string) $s, $symbols),
-            fn ($s) => $s !== ''
+            fn ($s) => $s !== '' && strpos($s, ',') === false
         )));
+        $repeatSyms = [];
+        foreach ($symItems as $sym => $meta) {
+            $sym = trim((string) $sym);
+            if ($sym !== '' && strpos($sym, ',') === false
+                && \App\Services\PayrollCalculator::isRepeatableSymbol($meta)) {
+                $repeatSyms[] = $sym;
+            }
+        }
+        $repeatSyms = array_values(array_unique($repeatSyms));
+        $twiceOpts = array_map(fn ($s) => $s . $s, $repeatSyms);
+        $thriceOpts = array_map(fn ($s) => str_repeat($s, 3), $repeatSyms);
+        // Excel 内联下拉源上限 255 字符：超限时先舍弃 3 次组合，再舍弃 2 次组合
+        $listFormula = fn (array $items) => '"' . implode(',', $items) . '"';
+        $options = array_merge($symbolList, $twiceOpts, $thriceOpts);
+        if (mb_strlen($listFormula($options)) > 255) $options = array_merge($symbolList, $twiceOpts);
+        if (mb_strlen($listFormula($options)) > 255) $options = $symbolList;
+        $comboSample = implode('、', array_slice(array_merge($twiceOpts, $thriceOpts), 0, 8));
         for ($c = $dateStart; $c <= $dateEnd; $c++) {
             $cLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($c);
-            $cellRef = "{$cLetter}{$dropStart}";
-            $expr = $cellRef;
-            foreach ($symbolList as $sym) {
-                $expr = 'SUBSTITUTE(' . $expr . ',"' . str_replace('"', '""', $sym) . '","")';
-            }
             $validation = $sheet->getDataValidation("{$cLetter}{$dropStart}:{$cLetter}{$dropEnd}");
-            $validation->setType(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::TYPE_CUSTOM);
-            $validation->setFormula1('=OR(' . $cellRef . '="",LEN(' . $expr . ')=0)');
+            $validation->setType(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::TYPE_LIST);
+            $validation->setFormula1($listFormula($options));
             $validation->setAllowBlank(true);
             $validation->setShowErrorMessage(true);
+            // PhpSpreadsheet 的 showDropDown 与 Excel 的 XML 属性相反：这里 true 才会写出
+            // showDropDown="0"，Excel/WPS 才会显示单元格右侧的下拉箭头
+            $validation->setShowDropDown(true);
             $validation->setErrorStyle(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::STYLE_STOP);
             $validation->setErrorTitle('考勤符号有误');
-            $validation->setError('只能填写符号库中的符号：' . implode('、', $symbolList)
-                . '。按次符号（缺卡/迟到/早退等）可重复填写，如「□□」表示当天缺卡 2 次、「迟迟」表示迟到 2 次。');
+            $validation->setError('只能从下拉列表中选择符号'
+                . ($comboSample !== '' ? '（缺卡/迟到/早退已内置 2 次、3 次组合，如 ' . $comboSample . '）' : '')
+                . '，不能手工输入其他内容。');
+            $validation->setShowInputMessage(true);
+            $validation->setPromptTitle('请从下拉选择');
+            $validation->setPrompt('点单元格右侧箭头选择；多次缺卡/迟到/早退请选 2 次或 3 次组合。');
         }
 
         // ===== 列宽（岗位宽一点，员工状态窄一点，与所有表格统一）=====

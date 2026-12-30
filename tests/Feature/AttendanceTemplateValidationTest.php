@@ -9,9 +9,8 @@ use Tests\TestCase;
 use ZipArchive;
 
 /**
- * 考勤模板「每日出勤记录」格子的符号校验（2026-12-30）：
- * 由「下拉列表 + 警告」改为「自定义公式 + 禁止」，
- * 目的：按次符号（缺卡「□□」、迟到「迟迟」、早退「早早」）可重复填写，但 8 / abc 等非法内容填不进去。
+ * 考勤模板「每日出勤记录」格子的符号录入方式（2026-12-30 二次调整）：
+ * 只允许从下拉列表选择，禁止手填；下拉项 = 符号库全部符号 + 按次符号（缺卡/迟到/早退）的 2 次/3 次组合。
  */
 class AttendanceTemplateValidationTest extends TestCase
 {
@@ -33,6 +32,21 @@ class AttendanceTemplateValidationTest extends TestCase
             'name' => '甲项目', 'status' => '启用', 'data' => json_encode(['name' => '甲项目'], JSON_UNESCAPED_UNICODE),
             'created_at' => now(), 'updated_at' => now(),
         ]);
+        // 符号库：含缺卡/迟到/早退三个按次符号
+        DB::table('legacy_json_snapshots')->insert([
+            'file_name' => 'symbols.json',
+            'payload' => json_encode(['items' => [
+                ['symbol' => '√', 'name' => '正常出勤', 'category' => '正常', 'in_actual' => true, 'value' => 1],
+                ['symbol' => '休', 'name' => '公休', 'category' => '公休', 'value' => 0],
+                ['symbol' => '事', 'name' => '事假', 'category' => '事假', 'value' => 0],
+                ['symbol' => '病', 'name' => '病假', 'category' => '病假', 'value' => 0],
+                ['symbol' => '旷', 'name' => '旷工', 'category' => '旷工', 'value' => 0],
+                ['symbol' => '□', 'name' => '缺卡', 'category' => '缺卡', 'value' => 0],
+                ['symbol' => '迟', 'name' => '迟到', 'category' => '迟到', 'value' => 0],
+                ['symbol' => '早', 'name' => '早退', 'category' => '早退', 'value' => 0],
+            ]], JSON_UNESCAPED_UNICODE),
+            'imported_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
     }
 
     /** 读取生成的 xlsx 中 sheet1 的 XML */
@@ -53,37 +67,44 @@ class AttendanceTemplateValidationTest extends TestCase
         return $xml;
     }
 
-    public function test_daily_cells_use_stop_custom_formula_not_warning_list(): void
+    /** 从 dataValidations 中取出每日出勤那段的下拉源（formula1 内联列表） */
+    private function listOptions(string $xml): array
+    {
+        $this->assertMatchesRegularExpression('/<formula1>(.*?)<\/formula1>/s', $xml, '应存在下拉数据源');
+        preg_match('/<formula1>(.*?)<\/formula1>/s', $xml, $m);
+        $raw = html_entity_decode(trim($m[1]), ENT_QUOTES | ENT_XML1, 'UTF-8');
+        $raw = trim($raw, '"');
+        return explode(',', $raw);
+    }
+
+    public function test_daily_cells_use_dropdown_list_that_stops_manual_input(): void
     {
         $xml = $this->sheetXml();
 
-        $this->assertStringContainsString('type="custom"', $xml, '格子校验应为自定义公式');
-        $this->assertStringContainsString('errorStyle="stop"', $xml, '非法符号必须被直接拒绝（stop），不能只是警告');
-        $this->assertStringContainsString('SUBSTITUTE(', $xml, '公式应逐字符白名单替换');
+        $this->assertStringContainsString('type="list"', $xml, '格子应为下拉列表校验');
+        $this->assertStringContainsString('errorStyle="stop"', $xml, '手填非法内容必须被直接拒绝（stop），不能只是警告');
         $this->assertStringContainsString('考勤符号有误', $xml, '应带明确的错误标题');
-        // 不能再出现「下拉警告」的旧文案
-        $this->assertStringNotContainsString('可点击单元格右侧箭头选择', $xml);
+        // showDropDown="0" 才是"显示下拉箭头"（该属性在 Excel 里语义取反）
+        $this->assertStringContainsString('showDropDown="0"', $xml, '单元格右侧应显示下拉箭头');
+        $this->assertStringNotContainsString('type="custom"', $xml, '不应再使用公式校验（用户要求全部下拉选择）');
     }
 
-    /** 公式语义校验：只由符号库字符组成（含重复）才通过 */
-    public function test_formula_accepts_repeated_symbols_but_rejects_garbage(): void
+    public function test_dropdown_contains_symbols_and_repeat_combinations(): void
     {
-        // 与模板一致：把合格符号全部替换为空后，剩余为空即合法
-        $symbols = ['✓', '★', '□', '○', '病', '产', '迟', '早', '值', 'N', '旷', '半'];
-        $check = function (string $v) use ($symbols): bool {
-            $left = $v;
-            foreach ($symbols as $s) $left = str_replace($s, '', $left);
-            return $v === '' || $left === '';
-        };
+        $opts = $this->listOptions($this->sheetXml());
 
-        $this->assertTrue($check(''), '留空合法');
-        $this->assertTrue($check('✓'));
-        $this->assertTrue($check('□□'), '缺卡 2 次');
-        $this->assertTrue($check('迟迟'), '迟到 2 次');
-        $this->assertTrue($check('早早早'), '早退 3 次');
-        $this->assertTrue($check('✓□迟'), '混合符号');
-        $this->assertFalse($check('8'), '数字应被拒绝');
-        $this->assertFalse($check('abc'), '字母以外的任意文本应被拒绝（a 不在符号库）');
-        $this->assertFalse($check('✓8'), '符号混入数字应被拒绝');
+        foreach (['√', '休', '事', '病', '旷'] as $sym) {
+            $this->assertContains($sym, $opts, "下拉应含符号 {$sym}");
+        }
+        // 按次符号：1 次 + 2 次 + 3 次
+        foreach ([
+            '□' => '缺卡', '迟' => '迟到', '早' => '早退',
+        ] as $sym => $label) {
+            $this->assertContains($sym, $opts, "下拉应含{$label} 1 次");
+            $this->assertContains($sym . $sym, $opts, "下拉应含{$label} 2 次");
+            $this->assertContains(str_repeat($sym, 3), $opts, "下拉应含{$label} 3 次");
+        }
+        // Excel 内联下拉源长度上限 255
+        $this->assertLessThanOrEqual(255, mb_strlen('"' . implode(',', $opts) . '"'));
     }
 }
