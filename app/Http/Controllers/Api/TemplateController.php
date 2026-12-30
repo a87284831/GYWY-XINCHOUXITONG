@@ -645,18 +645,30 @@ class TemplateController extends ApiController
         // 与数据首行（$dataStart）保持一致：曾因硬编码 7 漏掉首行人员的下拉框
         $dropStart = $dataStart;
         $dropEnd = max(6 + $formulaRows + 15, $dropStart + 9); // 覆盖人员行并预留增行余量
+        // 合法符号校验（2026-12-30）：由「下拉列表 + 警告」改为「自定义公式 + 禁止」。
+        // 原方案为了让按次符号能重复书写（缺卡「□□」、迟到「迟迟」、早退「早早」）只能设成警告，
+        // 结果是 8 / abc 等任意内容也能填进去。现改为逐字符白名单校验：
+        // 把单元格内容中的合格符号全部替换为空，若剩余为空即合法 → 按次符号重复多少次都放行，非符号库内容一律拒绝。
+        $symbolList = array_values(array_unique(array_filter(
+            array_map(fn ($s) => (string) $s, $symbols),
+            fn ($s) => $s !== ''
+        )));
         for ($c = $dateStart; $c <= $dateEnd; $c++) {
             $cLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($c);
+            $cellRef = "{$cLetter}{$dropStart}";
+            $expr = $cellRef;
+            foreach ($symbolList as $sym) {
+                $expr = 'SUBSTITUTE(' . $expr . ',"' . str_replace('"', '""', $sym) . '","")';
+            }
             $validation = $sheet->getDataValidation("{$cLetter}{$dropStart}:{$cLetter}{$dropEnd}");
-            $validation->setType(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::TYPE_LIST);
-            $validation->setFormula1('"' . implode(',', array_slice($symbols, 0, 100)) . '"');
+            $validation->setType(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::TYPE_CUSTOM);
+            $validation->setFormula1('=OR(' . $cellRef . '="",LEN(' . $expr . ')=0)');
             $validation->setAllowBlank(true);
-            $validation->setShowDropDown(true);
-            // 用 warning 而非 stop：允许手输重复按次符号（如「□□」），误输仍会提示
-            $validation->setErrorStyle(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::STYLE_WARNING);
-            $validation->setErrorTitle('考勤符号提示');
-            $validation->setError('只能填写考勤符号：' . implode('、', $symbols)
-                . '（可点击单元格右侧箭头选择）；按次符号（缺卡/迟到/早退）可重复填写，如「□□」表示当天 2 次');
+            $validation->setShowErrorMessage(true);
+            $validation->setErrorStyle(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::STYLE_STOP);
+            $validation->setErrorTitle('考勤符号有误');
+            $validation->setError('只能填写符号库中的符号：' . implode('、', $symbolList)
+                . '。按次符号（缺卡/迟到/早退等）可重复填写，如「□□」表示当天缺卡 2 次、「迟迟」表示迟到 2 次。');
         }
 
         // ===== 列宽（岗位宽一点，员工状态窄一点，与所有表格统一）=====
