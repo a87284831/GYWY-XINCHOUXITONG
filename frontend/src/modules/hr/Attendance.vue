@@ -199,7 +199,10 @@ const STICKY_W = { idx: 44, project: 92, dept: 96, position: 96, name: 84 }
 const auth = useAuthStore()
 const ui = useUiStore()
 
-const isProj = computed(() => auth.user && auth.user.role === 'project')
+// 项目账号判定必须按数据范围 scope，而不是角色标识：自定义项目角色（如「薪酬项目账号」
+// custom_xxx）的 role 不是 'project'，按 role 判断会认不出来，导致考勤页对项目账号
+// 显示出「项目」下拉和「管理人员/案场人员（跨项目汇总）」等本不该有的选项。
+const isProj = computed(() => !!(auth.user && auth.user.scope === 'project'))
 const isAdmin = computed(() => auth.user && auth.user.role === 'admin')
 const curProj = computed(() => (isProj.value ? auth.user.project : attProj.value))
 const isVirtual = computed(() => isVirtualAttGroup(curProj.value))
