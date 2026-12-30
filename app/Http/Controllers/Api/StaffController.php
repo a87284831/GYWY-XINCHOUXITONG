@@ -335,6 +335,10 @@ class StaffController extends ApiController
         if ($this->isProjectScope($account) && $staff->project_name !== $account->project_name) {
             return response()->json(['ok' => false, 'error' => '无权查看该项目人员'], 403);
         }
+        // 项目账号不得查看管理人员/总部人员的薪资历史（2026-12-30 用户要求）
+        if ($this->isProjectScope($account) && in_array((string) ($staff->person_type ?: 'staff'), ['manager', 'hq'], true)) {
+            return response()->json(['ok' => false, 'error' => '无权查看管理人员/总部人员的薪资历史'], 403);
+        }
         $data = $this->jsonValue($staff->data) ?: [];
         return response()->json(['ok' => true, 'history' => $data['salary_history'] ?? [], 'staff' => $data]);
     }

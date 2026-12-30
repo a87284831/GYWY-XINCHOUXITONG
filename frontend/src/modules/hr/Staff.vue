@@ -351,6 +351,11 @@ async function saveBulkTax() {
 }
 
 async function openHistory(s) {
+  // 薪资已被后端隐藏（项目账号查看管理人员/总部人员）：直接提示，不打开弹窗避免空表误导
+  if (s.fixed_monthly === null && s.base_salary === null) {
+    alert('无权查看该类人员的薪资历史')
+    return
+  }
   historyStaff.value = s
   historyRows.value = []
   adjustRows.value = []

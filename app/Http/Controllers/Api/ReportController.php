@@ -727,9 +727,11 @@ class ReportController extends ApiController
         foreach ($rows as $index => $row) {
             $data = $this->jsonValue($row->data) ?: [];
             $birth = $data['birth_date'] ?? '';
+            // 项目账号导出时，管理人员/总部人员的薪资两列留空（与人员档案列表隐藏规则一致）
+            $hidePay = $this->isProjectScope($account) && in_array((string) ($row->person_type ?: 'staff'), ['manager', 'hq'], true);
             $line = [\App\Services\StaffCategory::derive((array) $row, $today), $row->name, $row->project_name,
                 $row->dept_path ?: '未分配', $row->position, $leaderName[(int) $row->leader_id] ?? '', $row->status,
-                $row->fixed_monthly, $row->base_salary,
+                $hidePay ? '' : $row->fixed_monthly, $hidePay ? '' : $row->base_salary,
                 $data['gender'] ?? '', $data['phone'] ?? '', $data['id_card'] ?? '', $birth, $data['nation'] ?? '', $data['marital'] ?? '',
                 $data['school'] ?? '', $data['major'] ?? '', $data['education'] ?? '', $data['grad_date'] ?? '', $data['certificate'] ?? '',
                 $data['politics'] ?? '', $data['home_addr'] ?? '', $data['emergency_contact'] ?? '', $data['emergency_phone'] ?? '',

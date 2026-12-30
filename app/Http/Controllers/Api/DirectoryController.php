@@ -54,8 +54,9 @@ class DirectoryController extends ApiController
         if ($account instanceof JsonResponse) {
             return $account;
         }
+        $isProjectScope = $this->isProjectScope($account);
         $query = DB::table('payroll_staff');
-        if ($this->isProjectScope($account)) {
+        if ($isProjectScope) {
             $query->where('project_name', $account->project_name);
         } elseif ($request->filled('project')) {
             $query->where('project_name', $request->string('project'));
@@ -82,15 +83,19 @@ class DirectoryController extends ApiController
         $today = date('Y-m-d');
         $cat = (string) $request->input('cat', '');
         $archivedMarkers = $this->archivedMarkers($rows->pluck('legacy_id')->all());
-        $staff = $rows->map(function ($row) use ($today, $archivedMarkers) {
+        $staff = $rows->map(function ($row) use ($today, $archivedMarkers, $isProjectScope) {
             $legacy = $this->jsonValue($row->data) ?: [];
             $legacy['id'] = $row->legacy_id;
             $legacy['name'] = $row->name;
             $legacy['project'] = $row->project_name;
             $legacy['position'] = $row->position ?: '';
             $legacy['status'] = $row->status ?: '正式';
-            $legacy['fixed_monthly'] = (float) $row->fixed_monthly;
-            $legacy['base_salary'] = (float) $row->base_salary;
+            // 项目账号不得查看管理人员/总部人员的固定月薪与基本工资（2026-12-30 用户要求）：
+            // 数值置空（前端显示「—」），并移除 data 内的薪资历史，防止从列表接口旁路拿到历史值。
+            $hidePay = $isProjectScope && in_array((string) ($row->person_type ?: 'staff'), ['manager', 'hq'], true);
+            $legacy['fixed_monthly'] = $hidePay ? null : (float) $row->fixed_monthly;
+            $legacy['base_salary'] = $hidePay ? null : (float) $row->base_salary;
+            if ($hidePay) unset($legacy['salary_history']);
             $legacy['deleted'] = (bool) $row->deleted;
             // 钉钉绑定标记（布尔，不暴露 userid 本体）：前端据此禁用调薪等钉钉权威源字段的本地入口
             $legacy['dingtalk_bound'] = !empty($row->dingtalk_userid);
