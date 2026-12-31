@@ -472,12 +472,17 @@ class StaffController extends ApiController
             }
             $personSince = (isset($input['person_type_since']) && $input['person_type_since'] !== null && $input['person_type_since'] !== '')
                 ? $this->dateValue($input['person_type_since']) : ($existing->person_type_since ?? date('Y-m-d'));
+            // 隔离审计（2026-12-31）：项目账号不得修改管理人员/总部人员的薪资，强制沿用原值
+            $lockPay = $this->isProjectScope($account) && $existing
+                && in_array((string) ($existing->person_type ?: 'staff'), ['manager', 'hq'], true);
             $payload = [
                 'name' => $name, 'project_name' => $project,
                 'position' => $input['position'] ?? ($existing->position ?? null),
                 'status' => \App\Services\StaffStatus::derive($resignDate, $regularDate, date('Y-m-d')),
-                'fixed_monthly' => (array_key_exists('fixed_monthly', $input) && $input['fixed_monthly'] !== null && $input['fixed_monthly'] !== '') ? (float) $input['fixed_monthly'] : ($existing->fixed_monthly ?? 0),
-                'base_salary' => (array_key_exists('base_salary', $input) && $input['base_salary'] !== null && $input['base_salary'] !== '') ? (float) $input['base_salary'] : ($existing->base_salary ?? 0),
+                'fixed_monthly' => $lockPay ? (float) $existing->fixed_monthly
+                    : ((array_key_exists('fixed_monthly', $input) && $input['fixed_monthly'] !== null && $input['fixed_monthly'] !== '') ? (float) $input['fixed_monthly'] : ($existing->fixed_monthly ?? 0)),
+                'base_salary' => $lockPay ? (float) $existing->base_salary
+                    : ((array_key_exists('base_salary', $input) && $input['base_salary'] !== null && $input['base_salary'] !== '') ? (float) $input['base_salary'] : ($existing->base_salary ?? 0)),
                 'hire_date' => array_key_exists('hire_date', $input) ? $this->dateValue($input['hire_date']) : ($existing->hire_date ?? null),
                 'regular_date' => $regularDate,
                 'resign_date' => $resignDate,
@@ -571,56 +576,22 @@ class StaffController extends ApiController
         return response()->json(['ok' => true]);
     }
 
+    /**
+     * POST /api/salary_adjust — 调薪/转正定薪入口（2026-12-31 起整体关闭）
+     * 用户决策：薪资只以钉钉花名册为唯一权威源，系统内不再受理任何调薪/转正定薪
+     * （原逻辑仅拦"已绑定钉钉"的人员，未绑定的本地/历史行仍可调薪，口径不一致）。
+     * 历史调薪流水仍保留，可在「调薪与记录」页查看。
+     */
     public function salaryAdjust(Request $request): JsonResponse
     {
         $account = $this->requireAccount($request);
         if ($account instanceof JsonResponse) {
             return $account;
         }
-        $id = (int) $request->input('staff_id');
-        $staff = DB::table('payroll_staff')->where('legacy_id', $id)->first();
-        if (!$staff) return response()->json(['ok' => false, 'error' => '人员不存在'], 404);
-        if ($this->isProjectScope($account) && $staff->project_name !== $account->project_name) {
-            return response()->json(['ok' => false, 'error' => '无权操作其他项目人员'], 403);
-        }
-        // 钉钉为唯一权威源（2026-10-01 用户决策：系统内不允许调薪）：
-        // 已绑定钉钉的人员，调薪/转正定薪必须在钉钉花名册发起并由同步回写，
-        // 系统接口直接拒绝（防页面/API 绕过）；未绑定的历史行/本地行仍允许本地调薪留痕。
-        if (!empty($staff->dingtalk_userid)) {
-            return response()->json(['ok' => false, 'error' => '该人员已绑定钉钉，薪资以钉钉花名册「月度薪资标准/月度基本工资」为唯一权威源；请在钉钉发起调薪/转正定薪，同步后自动生效，系统内不再受理'], 403);
-        }
-        $effective = $this->dateValue($request->input('effective_date'));
-        $fixed = (float) $request->input('fixed_monthly', 0);
-        $base = (float) $request->input('base_salary', 0);
-        if (!$effective || $fixed <= 0 || $base <= 0) {
-            return response()->json(['ok' => false, 'error' => '请填写有效的生效日期、固定月薪和基本工资'], 400);
-        }
-        return DB::transaction(function () use ($request, $staff, $id, $effective, $fixed, $base, $account) {
-            $data = $this->jsonValue($staff->data) ?: [];
-            // 追加新生效段并补全变更前基线，保证月中调薪当月基本工资按段折算（生效日前不被新值覆盖）
-            $data['salary_history'] = PayrollCalculator::appendSalarySegment(
-                $data['salary_history'] ?? [],
-                $staff->hire_date,
-                (float) $staff->fixed_monthly, (float) $staff->base_salary,
-                $effective, $fixed, $base,
-                ['type' => $request->input('type', '调薪'), 'note' => $request->input('note', '')]
-            );
-            DB::table('payroll_staff')->where('legacy_id', $id)->update([
-                'fixed_monthly' => $fixed, 'base_salary' => $base,
-                'regular_date' => $request->input('type') === '转正' ? $effective : $staff->regular_date,
-                'data' => json_encode($data, JSON_UNESCAPED_UNICODE), 'updated_at' => now(),
-            ]);
-            DB::table('payroll_salary_adjustments')->insert([
-                'staff_legacy_id' => $id, 'name' => $staff->name, 'project_name' => $staff->project_name,
-                'type' => $request->input('type', '调薪'), 'effective_date' => $effective,
-                'old_fixed' => $staff->fixed_monthly, 'old_base' => $staff->base_salary,
-                'new_fixed' => $fixed, 'new_base' => $base, 'note' => $request->input('note', ''),
-                'created_by' => $account->username, 'created_at' => now(), 'updated_at' => now(),
-            ]);
-            $this->logOp($request, '调薪', "{$staff->name}（{$staff->project_name}）{$request->input('type', '调薪')}，生效日期 {$effective}：固定月薪 {$staff->fixed_monthly}→{$fixed}，基本工资 {$staff->base_salary}→{$base}"
-                . ($request->input('note', '') !== '' ? '；备注：' . $request->input('note', '') : ''));
-            return response()->json(['ok' => true]);
-        });
+        return response()->json([
+            'ok' => false,
+            'error' => '系统内已关闭调薪/转正定薪：薪资以钉钉花名册为唯一权威源，请在钉钉发起调薪，同步后自动生效',
+        ], 403);
     }
 
     /** 日期规范化：兼容 Excel 日期序列号、DateTime 对象、'2021-04-01 00:00:00'、'2021/4/1'、'2021年4月1日' 等 */

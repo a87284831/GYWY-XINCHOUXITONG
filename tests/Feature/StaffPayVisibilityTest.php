@@ -41,6 +41,9 @@ class StaffPayVisibilityTest extends TestCase
         Cache::put('payroll_api_token:' . $this->adminToken, $adminId, now()->addHours(8));
         Cache::put('payroll_api_token:' . $this->projToken, $projId, now()->addHours(8));
 
+        DB::table('payroll_projects')->insert([
+            'name' => '甲项目', 'status' => '启用', 'created_at' => now(), 'updated_at' => now(),
+        ]);
         foreach ([
             [101, '张管理', 'manager', 8000, 6000],
             [102, '李总部', 'hq', 9000, 7000],
@@ -135,5 +138,28 @@ class StaffPayVisibilityTest extends TestCase
         // 管理员不受影响
         $adminList = $this->get('/api/salary_adjusts', ['X-Token' => $this->adminToken])->assertOk()->json('adjusts');
         $this->assertCount(3, $adminList);
+    }
+
+    /** 隔离审计（2026-12-31）：项目账号编辑人员档案时不得改写管理人员/总部人员薪资（其余字段照常可改） */
+    public function test_project_account_cannot_overwrite_manager_pay_via_staff_save(): void
+    {
+        $payload = ['staff' => [
+            'id' => 101, 'name' => '张管理', 'project' => '甲项目', 'person_type' => 'manager',
+            'position' => '项目经理', 'fixed_monthly' => 99999, 'base_salary' => 88888,
+        ]];
+        $this->postJson('/api/staff/save', $payload, ['X-Token' => $this->projToken])->assertOk();
+
+        $row = DB::table('payroll_staff')->where('legacy_id', 101)->first();
+        $this->assertSame(8000.0, (float) $row->fixed_monthly, '管理人员固定月薪不得被项目账号覆盖');
+        $this->assertSame(6000.0, (float) $row->base_salary, '管理人员基本工资不得被项目账号覆盖');
+        $this->assertSame('项目经理', (string) $row->position, '非薪资字段照常可改');
+
+        // 基层人员薪资不受此限制
+        $this->postJson('/api/staff/save', ['staff' => [
+            'id' => 103, 'name' => '王基层', 'project' => '甲项目', 'person_type' => 'staff',
+            'fixed_monthly' => 4200, 'base_salary' => 3200,
+        ]], ['X-Token' => $this->projToken])->assertOk();
+        $base = DB::table('payroll_staff')->where('legacy_id', 103)->first();
+        $this->assertSame(4200.0, (float) $base->fixed_monthly);
     }
 }

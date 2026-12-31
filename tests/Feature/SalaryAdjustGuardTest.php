@@ -8,11 +8,11 @@ use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 /**
- * 调薪/转正定薪护栏（2026-10-01 用户决策：系统内不允许调薪，薪资以钉钉花名册为准）：
- * - 有 dingtalk_userid 绑定的人员，POST /api/salary_adjust 必须被拒绝（403），
+ * 调薪/转正定薪护栏（2026-10-01 用户决策：系统内不允许调薪，薪资以钉钉花名册为准；
+ * 2026-12-31 进一步整体关闭系统内调薪入口）：
+ * - 任何人员（含未绑定钉钉的历史行/本地行）调 POST /api/salary_adjust 一律 403，
  *   fixed_monthly/base_salary/salary_history/payroll_salary_adjustments 均不得变化；
- * - 无绑定的历史导入行/本地行仍允许本地调薪留痕；
- * - GET /api/staff 输出布尔 dingtalk_bound（不暴露 userid 本体），供前端禁用入口。
+ * - GET /api/staff 输出布尔 dingtalk_bound（不暴露 userid 本体），供前端展示。
  */
 class SalaryAdjustGuardTest extends TestCase
 {
@@ -95,19 +95,21 @@ class SalaryAdjustGuardTest extends TestCase
         $this->assertSame(0, DB::table('payroll_salary_adjustments')->count());
     }
 
-    public function test_unbound_staff_salary_adjust_remains_allowed(): void
+    /** 2026-12-31：系统内调薪入口整体关闭，未绑定钉钉的人员同样不得调薪 */
+    public function test_unbound_staff_salary_adjust_is_also_rejected(): void
     {
         $this->seedStaff(3, '李四', null);
 
         $resp = $this->postAdjust(3);
-        $resp->assertOk()->assertJsonPath('ok', true);
+        $resp->assertStatus(403);
+        $this->assertStringContainsString('系统内已关闭调薪', (string) $resp->json('error'));
 
         $row = DB::table('payroll_staff')->where('legacy_id', 3)->first();
-        $this->assertSame(8000.0, (float) $row->fixed_monthly);
-        $this->assertSame(6500.0, (float) $row->base_salary);
+        $this->assertSame(6000.0, (float) $row->fixed_monthly, '薪资不得被改动');
+        $this->assertSame(5000.0, (float) $row->base_salary);
         $data = json_decode((string) $row->data, true);
-        $this->assertNotEmpty($data['salary_history'] ?? []);
-        $this->assertSame(1, DB::table('payroll_salary_adjustments')->count());
+        $this->assertArrayNotHasKey('salary_history', $data);
+        $this->assertSame(0, DB::table('payroll_salary_adjustments')->count(), '不得留下调薪流水');
     }
 
     public function test_staff_list_exposes_dingtalk_bound_flag(): void
