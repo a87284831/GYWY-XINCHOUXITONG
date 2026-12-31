@@ -392,6 +392,30 @@ class AdminController extends ApiController
         return response()->json(['ok' => true]);
     }
 
+    /**
+     * POST /api/users/delete — 删除账号（不可恢复）
+     * 约束：不能删当前登录账号、不能删 admin 内置账号（管理员请用停用）；
+     * 账号记录删除后其已发放的令牌立即失效（ApiController::account 每次按 id 查库）。
+     */
+    public function deleteUser(Request $request): JsonResponse
+    {
+        $account = $this->requireAccount($request);
+        if ($account instanceof JsonResponse) return $account;
+        if ($account->role !== 'admin') return response()->json(['ok' => false, 'error' => '无权'], 403);
+        $id = (int) $request->input('id');
+        $row = DB::table('payroll_accounts')->where('legacy_id', $id)->first();
+        if (!$row) return response()->json(['ok' => false, 'error' => '账号不存在'], 404);
+        if ((int) $row->id === (int) $account->id) {
+            return response()->json(['ok' => false, 'error' => '不能删除当前登录的账号'], 400);
+        }
+        if ((string) $row->role === 'admin' || (string) $row->username === 'admin') {
+            return response()->json(['ok' => false, 'error' => '管理员账号不能删除，如需禁止登录请用「停用」'], 400);
+        }
+        DB::table('payroll_accounts')->where('legacy_id', $id)->delete();
+        $this->logOp($request, '账号管理', "删除账号 {$row->username}（角色 {$row->role}）");
+        return response()->json(['ok' => true]);
+    }
+
     public function saveRoles(Request $request): JsonResponse
     {
         $account = $this->requireAccount($request);

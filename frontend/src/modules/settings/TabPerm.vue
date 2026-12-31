@@ -74,6 +74,7 @@
                 <td>
                   <button class="btn sm" @click="userEdit(u)">编辑</button>
                   <button class="btn sm" :class="u.enabled ? 'danger' : 'success'" @click="userToggleStatus(u.id, !u.enabled)">{{ u.enabled ? '停用' : '启用' }}</button>
+                  <button v-if="u.role !== 'admin' && u.username !== (auth.user && auth.user.username)" class="btn sm danger" title="删除账号（不可恢复，账号立即无法登录）" @click="userDelete(u)">删除</button>
                 </td>
               </tr>
             </tbody>
@@ -273,6 +274,15 @@ async function userToggleStatus(id, enabled) {
   try {
     await api('/api/users/status', { body: { id, enabled } })
     toast(enabled ? '已启用' : '已停用')
+    loadUsersList()
+  } catch (e) { alert(e.message) }
+}
+
+async function userDelete(u) {
+  if (!confirm(`确认删除账号「${u.username}」？\n\n删除后该账号立即无法登录，且不可恢复；如只是暂时不让登录，请用「停用」。`)) return
+  try {
+    await api('/api/users/delete', { body: { id: u.id } })
+    toast('已删除账号 ' + u.username)
     loadUsersList()
   } catch (e) { alert(e.message) }
 }

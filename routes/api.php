@@ -223,6 +223,7 @@ Route::get('/users', [AdminController::class, 'users']);
 Route::get('/roles', [AdminController::class, 'roles']);
 Route::post('/users/save', [AdminController::class, 'saveUser']);
 Route::post('/users/status', [AdminController::class, 'setUserStatus']);
+Route::post('/users/delete', [AdminController::class, 'deleteUser']);
 Route::post('/roles/save', [AdminController::class, 'saveRoles']);
 Route::post('/change_password', [AdminController::class, 'changePassword']);
 Route::post('/calc_rules/save', [ConfigController::class, 'saveRules']);
