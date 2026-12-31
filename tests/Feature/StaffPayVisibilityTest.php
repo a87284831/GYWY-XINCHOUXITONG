@@ -104,4 +104,36 @@ class StaffPayVisibilityTest extends TestCase
         // 管理员可查管理人员历史
         $this->get('/api/staff_history?id=101', ['X-Token' => $this->adminToken])->assertOk();
     }
+
+    /** 隔离审计（2026-12-31）：调薪记录同样不得向项目账号暴露管理人员/总部人员薪资 */
+    public function test_project_account_cannot_read_manager_salary_adjustments(): void
+    {
+        $mk = function (int $staffId, string $name, float $old, float $new) {
+            DB::table('payroll_salary_adjustments')->insert([
+                'staff_legacy_id' => $staffId, 'name' => $name, 'project_name' => '甲项目',
+                'type' => '调薪', 'effective_date' => '2026-06-01',
+                'old_fixed' => $old, 'old_base' => $old, 'new_fixed' => $new, 'new_base' => $new,
+                'created_by' => 'admin', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        };
+        $mk(101, '张管理', 8000, 9000);   // 管理人员
+        $mk(102, '李总部', 9000, 9500);   // 总部人员
+        $mk(103, '王基层', 4000, 4500);   // 基层人员
+
+        // 按人查：管理人员/总部人员一律 403
+        $this->get('/api/salary_adjusts?id=101', ['X-Token' => $this->projToken])->assertStatus(403);
+        $this->get('/api/salary_adjusts?id=102', ['X-Token' => $this->projToken])->assertStatus(403);
+        // 基层人员照常可查
+        $this->get('/api/salary_adjusts?id=103', ['X-Token' => $this->projToken])->assertOk()
+            ->assertJsonPath('adjusts.0.name', '王基层');
+
+        // 列表模式：只剩基层人员一条
+        $list = $this->get('/api/salary_adjusts', ['X-Token' => $this->projToken])->assertOk()->json('adjusts');
+        $this->assertCount(1, $list, '项目账号列表模式不得出现管理人员/总部人员的调薪记录');
+        $this->assertSame('王基层', $list[0]['name']);
+
+        // 管理员不受影响
+        $adminList = $this->get('/api/salary_adjusts', ['X-Token' => $this->adminToken])->assertOk()->json('adjusts');
+        $this->assertCount(3, $adminList);
+    }
 }

@@ -356,9 +356,19 @@ class StaffController extends ApiController
             if ($this->isProjectScope($account) && $staff->project_name !== $account->project_name) {
                 return response()->json(['ok' => false, 'error' => '无权查看该项目人员'], 403);
             }
+            // 与人员档案/薪资历史同口径（2026-12-31 隔离审计）：项目账号不得查看管理人员/总部人员的调薪记录
+            if ($this->isProjectScope($account) && in_array((string) ($staff->person_type ?: 'staff'), ['manager', 'hq'], true)) {
+                return response()->json(['ok' => false, 'error' => '无权查看管理人员/总部人员的调薪记录'], 403);
+            }
             $query->where('staff_legacy_id', (int) $request->input('id'));
         } elseif ($this->isProjectScope($account)) {
-            $query->where('project_name', $account->project_name);
+            // 列表模式同样剔除本项目管理人员/总部人员的调薪记录
+            $query->where('project_name', $account->project_name)
+                ->whereNotIn('staff_legacy_id', function ($sub) use ($account) {
+                    $sub->select('legacy_id')->from('payroll_staff')
+                        ->where('project_name', $account->project_name)
+                        ->whereIn('person_type', ['manager', 'hq']);
+                });
         }
         return response()->json(['ok' => true, 'adjusts' => $query->orderByDesc('id')->get()]);
     }
