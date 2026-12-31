@@ -565,14 +565,17 @@ class ExportController extends ApiController
         // 与员工工资表导出同一口径：项目账号须等本月薪资核定（归档）后才能导出汇总
         if ($deny = $this->denyProjectNotArchived($account, $ym)) return $deny;
         $query = DB::table('payroll_results')->where('year_month', $ym);
-        if ($this->isProjectScope($account)) {
-            $query->where('project_name', $account->project_name);
+        // 隔离审计（2026-12-31）：项目账号的汇总口径不含管理人员与总部人员（与 /api/summary 一致）
+        $hideMgmt = $this->isProjectScope($account);
+        if ($hideMgmt) {
+            $query->where('project_name', $account->project_name)
+                ->where('is_manager_row', false)->where('is_hq_row', false);
         }
         $year = substr($ym, 0, 4); $month = (int) substr($ym, 5, 2);
         $budgets = DB::table('payroll_budgets')->where('year', (int) $year)->get()->keyBy('project_name');
-        $allYtd = DB::table('payroll_results')
-            ->whereBetween('year_month', [$year . '-01', $ym])
-            ->get()->groupBy('project_name');
+        $ytdQuery = DB::table('payroll_results')->whereBetween('year_month', [$year . '-01', $ym]);
+        if ($hideMgmt) $ytdQuery->where('is_manager_row', false)->where('is_hq_row', false);
+        $allYtd = $ytdQuery->get()->groupBy('project_name');
         $items = [];
         foreach ($query->get()->groupBy('project_name') as $project => $records) {
             $split = $this->summarySplitRows($records);
@@ -641,13 +644,17 @@ class ExportController extends ApiController
         $sheet = $book->getActiveSheet();
         $sheet->setTitle('汇总展示');
         $sheet->mergeCells('A1:J1');
-        $sheet->setCellValue('A1', $ym . ' 工资汇总展示' . ($selected ? '（筛选' . count($selected) . '项）' : ''));
+        $sheet->setCellValue('A1', $ym . ' 工资汇总展示' . ($selected ? '（筛选' . count($selected) . '项）' : '')
+            . ($hideMgmt ? '（不含管理人员）' : ''));
         $sheet->getStyle('A1')->getFont()->setName('微软雅黑')->setBold(true)->setSize(15);
         $sheet->getStyle('A1')->getAlignment()->setHorizontal('center')->setVertical('center');
         $sheet->getStyle('A1')->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('DDEBF7');
         $sheet->getRowDimension(1)->setRowHeight(30);
 
-        $head = ['项目', '人数', '应发', '实发', '当月预算', '当月执行率', '年度预算', '年度累计应发', '年度执行率', '核算状态'];
+        $head = $hideMgmt
+            ? ['项目', '人数（不含管理人员）', '应发（不含管理人员）', '实发（不含管理人员）', '当月预算', '当月执行率',
+                '年度预算', '年度累计应发（不含管理人员）', '年度执行率', '核算状态']
+            : ['项目', '人数', '应发', '实发', '当月预算', '当月执行率', '年度预算', '年度累计应发', '年度执行率', '核算状态'];
         foreach ($head as $ci => $v) {
             $col = Coordinate::stringFromColumnIndex($ci + 1) . '2';
             $sheet->setCellValue($col, $v);

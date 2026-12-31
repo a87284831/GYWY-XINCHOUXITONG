@@ -111,21 +111,24 @@ class PayrollSummarySplitTest extends TestCase
     {
         $resp = $this->get('/api/summary?ym=' . self::YM, ['X-Token' => $this->projToken]);
         $resp->assertOk();
+        // 2026-12-31 隔离审计：项目账号汇总口径不含管理人员与总部人员
+        $this->assertTrue($resp->json('excludes_managers'));
 
         $items = collect($resp->json('items'));
         $this->assertCount(1, $items);
         $item = $items->firstWhere('project', '甲项目');
         $this->assertEqualsWithDelta(1000.0, $item['base_gross'], 0.001);
-        $this->assertEqualsWithDelta(5000.0, $item['manager_gross'], 0.001);
-        $this->assertEqualsWithDelta(6000.0, $item['gross'], 0.001);
-        $this->assertEqualsWithDelta(2000.0, $item['case_gross'], 0.001);
+        $this->assertEqualsWithDelta(0.0, $item['manager_gross'], 0.001, '管理人员不进项目账号汇总');
+        $this->assertSame(0, (int) $item['manager_headcount']);
+        $this->assertEqualsWithDelta(1000.0, $item['gross'], 0.001, '应发只算基层');
+        $this->assertEqualsWithDelta(2000.0, $item['case_gross'], 0.001, '案场仍单独列示');
 
         // 只有汇总金额，不返回人员明细（无姓名/逐人字段）
         $this->assertArrayNotHasKey('name', $item);
         $this->assertStringNotContainsString('经理甲', (string) $resp->getContent());
         // 项目账号看不到总部人员
         $this->assertNull($items->firstWhere('project', '物业公司总部'));
-        $this->assertEqualsWithDelta(6000.0, $resp->json('total.gross'), 0.001);
+        $this->assertEqualsWithDelta(1000.0, $resp->json('total.gross'), 0.001);
     }
 
     public function test_summary_export_contains_merged_table(): void

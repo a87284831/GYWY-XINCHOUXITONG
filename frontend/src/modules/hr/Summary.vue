@@ -29,8 +29,8 @@
     </div>
     <div style="margin-top:12px" v-if="!loadErr">
       <div class="stat-cards">
-        <div class="stat"><div class="k">发放人数</div><div class="v">{{ t.headcount }}</div></div>
-        <div class="stat"><div class="k">应发合计（基层+管理+总部）</div><div class="v">{{ moneyOrDash(t.gross) }}</div></div>
+        <div class="stat"><div class="k">发放人数{{ excludesManagers ? '（不含管理）' : '' }}</div><div class="v">{{ t.headcount }}</div></div>
+        <div class="stat"><div class="k">应发合计{{ excludesManagers ? '（不含管理人员）' : '（基层+管理+总部）' }}</div><div class="v">{{ moneyOrDash(t.gross) }}</div></div>
         <div class="stat"><div class="k">实发总金额</div><div class="v">{{ moneyOrDash(t.net) }}</div></div>
         <div class="stat"><div class="k">案场应发（不计入合计）</div><div class="v">{{ moneyOrDash(t.case_gross) }}</div></div>
         <div class="stat"><div class="k">当月预算执行率</div><div class="v">{{ pctOrDash(t.month_rate) }}</div></div>
@@ -40,9 +40,10 @@
       <div class="table-wrap">
         <table class="tb">
           <thead><tr>
-            <th>项目</th><th>人数</th><th>应发</th><th>实发</th>
+            <th>项目</th><th>人数{{ excludesManagers ? '（不含管理）' : '' }}</th>
+            <th>应发{{ excludesManagers ? '（不含管理）' : '' }}</th><th>实发{{ excludesManagers ? '（不含管理）' : '' }}</th>
             <th>当月预算</th><th>当月执行率</th>
-            <th>年度预算</th><th>年度累计应发</th><th>年度执行率</th><th>核算状态</th>
+            <th>年度预算</th><th>年度累计应发{{ excludesManagers ? '（不含管理）' : '' }}</th><th>年度执行率</th><th>核算状态</th>
           </tr></thead>
           <tbody>
             <tr v-for="it in filtered" :key="it.project">
@@ -81,7 +82,7 @@
           </tbody>
         </table>
       </div>
-      <div class="hint">口径：项目合计=基层+管理+总部；案场单独列示、不并入项目合计，也不参与预算执行率。预算执行率只用应发合计计算。筛选后总计与顶部统计卡随勾选范围联动；全不勾选视为全部。</div>
+      <div class="hint">口径：{{ excludesManagers ? '项目合计=基层人员（不含管理人员与总部人员，管理人员工资由总部单独核算）' : '项目合计=基层+管理+总部' }}；案场单独列示、不并入项目合计，也不参与预算执行率。预算执行率只用应发合计计算。筛选后总计与顶部统计卡随勾选范围联动；全不勾选视为全部。</div>
     </div>
     <div style="margin-top:12px" v-else><div class="msg err">{{ loadErr }}</div></div>
   </div>
@@ -101,6 +102,8 @@ const archived = ref(false)
 const checks = ref([])
 const dropOpen = ref(false)
 const loadErr = ref('')
+// 项目账号：汇总口径不含管理人员/总部人员（后端 excludes_managers 标记），表头据此标注
+const excludesManagers = ref(false)
 
 const filtered = computed(() => (checks.value.length ? items.value.filter((it) => checks.value.includes(it.project)) : items.value))
 const t = computed(() => summaryTotals(filtered.value))
@@ -135,6 +138,7 @@ async function load() {
     const data = await api(`/api/summary?ym=${ui.month}`)
     items.value = data.items || []
     archived.value = !!data.archived
+    excludesManagers.value = !!data.excludes_managers
     checks.value = []
   } catch (e) {
     loadErr.value = e.message

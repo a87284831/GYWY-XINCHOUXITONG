@@ -686,16 +686,20 @@ class PayrollController extends ApiController
             return $account;
         }
         $ym = $request->string('ym')->toString();
+        // 隔离审计（2026-12-31）：项目账号的汇总口径不含管理人员与总部人员，
+        // 人数/应发/实发/年度累计/预算执行率全部只算基层与案场，避免汇总数字里夹带管理人员薪资。
+        $hideMgmt = $this->isProjectScope($account);
         $query = DB::table('payroll_results')->where('year_month', $ym);
-        if ($this->isProjectScope($account)) {
-            $query->where('project_name', $account->project_name);
+        if ($hideMgmt) {
+            $query->where('project_name', $account->project_name)
+                ->where('is_manager_row', false)->where('is_hq_row', false);
         }
         $year = substr($ym, 0, 4); $month = (int) substr($ym, 5, 2);
         $budgets = DB::table('payroll_budgets')->where('year', (int) $year)->get()->keyBy('project_name');
         // 一次取回当年至当前月全部核算结果（累计预算执行率用），避免逐项目 N+1 查询
-        $allYtd = DB::table('payroll_results')
-            ->whereBetween('year_month', [$year . '-01', $ym])
-            ->get()->groupBy('project_name');
+        $ytdQuery = DB::table('payroll_results')->whereBetween('year_month', [$year . '-01', $ym]);
+        if ($hideMgmt) $ytdQuery->where('is_manager_row', false)->where('is_hq_row', false);
+        $allYtd = $ytdQuery->get()->groupBy('project_name');
         $items = [];
         foreach ($query->get()->groupBy('project_name') as $project => $records) {
             $split = $this->splitSummaryRows($records);
@@ -766,7 +770,9 @@ class PayrollController extends ApiController
                     ->where('project_name', $account->project_name)->exists())
             : $this->allArchived($ym);
         return response()->json(['ok' => true, 'ym' => $ym, 'items' => $items, 'total' => $total,
-            'case_total' => $caseTotal, 'archived' => $archived]);
+            'case_total' => $caseTotal, 'archived' => $archived,
+            // 项目账号口径说明：汇总不含管理人员/总部人员（前端据此在表头标注）
+            'excludes_managers' => $hideMgmt]);
     }
 
     /** GET /api/payroll/archive-status?ym=2026-10：导出前只读查询归档状态。 */
